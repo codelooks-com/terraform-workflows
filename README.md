@@ -148,7 +148,8 @@ Encryption does not hide ordinary CLI output, PR comments or drift reports.
 
 Use `state_key`, `state_bucket`, `backup_endpoint`, `backup_runner` and
 `backup_op_secrets` on a protected deployment. The first two must match
-the initialized S3 backend. Empty or missing managed state stops the plan.
+the initialized S3 backend in the default workspace. The reader endpoint
+must match the backend endpoint. Empty or missing managed state stops the plan.
 For an intentional first deployment, review the empty state and the target
 account independently before omitting the backup inputs. Enable them as
 soon as the state is populated. Do not use this exception for a lost state.
@@ -166,7 +167,8 @@ with a read-only token and installs a checksum-verified age binary. Provide
 - `AGE_RECIPIENT` is a public age recipient. Keep its private identity and a
   read-only recovery credential outside the deployment job.
 
-After a successful or failed apply, CD keeps the state queue slot until the
+An encrypted copy of the prior state must succeed before apply. After a
+successful or failed apply, CD keeps the state queue slot until the
 backup finishes. Each attempt copies the raw state in memory and encrypts
 it before upload under `<state key>/<serial>/<nonce>-<ciphertext SHA256>.age`.
 A failed backup fails CD. Freeze further changes, verify the applied state
@@ -184,11 +186,13 @@ over a newer state. Resume one writer at a time after reviewing a fresh plan.
 
 `change_policy` defaults to `standard`. `state-only` requires a manual main
 dispatch and permits reads, imports and address moves without resource writes.
+Review imports and moves and confirm the exact set with `confirm_delete_sha`.
 `vm-maintenance` includes all existing virtual machine mutations in the
 manual confirmation. Treat unknown power intent as protected. Review the
 initial power inventory and backups, then authorize only the intended set
 during a maintenance window. Creating an adopted template VM without a
-clone source is blocked even with confirmation. Restore or import it first.
+clone source is blocked even with confirmation. A changed VM refresh can
+invalidate a confirmation. Review the new plan before retrying. Restore or import it first.
 
 ### Job timeouts
 

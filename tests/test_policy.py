@@ -17,12 +17,12 @@ class Policy(unittest.TestCase):
         start = workflow.index("              if .errored")
         cls.query = workflow[start : workflow.index("\n            '", start)]
 
-    def check(self, actions, *, adopted=False, policy="vm-maintenance", existing=True):
+    def check(self, actions, *, adopted=False, policy="vm-maintenance", existing=True, module="template_vms"):
         """Use a nested template module matching the plan JSON layout."""
         prior = {"child_modules": [{"resources": [{"mode": "managed"}]}]}
         vm = {
             "address": 'module.template_vms[0].vsphere_virtual_machine.vm["test"]',
-            "module_address": "module.template_vms[0]",
+            "module_address": f"module.{module}[0]",
             "type": "vsphere_virtual_machine",
             "index": "test",
             "change": {
@@ -62,6 +62,7 @@ class Policy(unittest.TestCase):
 
     def test_clone_and_adoption(self):
         self.assertEqual(self.check(["create"]), [])
+        self.assertEqual(self.check(["create"], adopted=True, module="template_vms_extra"), [])
         self.assertEqual(self.check(["no-op"], adopted=True), [])
         for actions in [["create"], ["create", "delete"], ["delete", "create"]]:
             with self.assertRaisesRegex(ValueError, "adopted VM"):

@@ -1,5 +1,6 @@
 """Check S3 snapshot boundaries without reading credentials or calling the network."""
 
+import hashlib
 import json
 import os
 import sys
@@ -28,11 +29,20 @@ class Snapshot(unittest.TestCase):
 
     @patch.dict(
         os.environ,
-        {"STATE_KEY": "fixture/terraform.tfstate", "AGE_RECIPIENT": "age1fixture"},
+        {
+            "STATE_KEY": "fixture/terraform.tfstate",
+            "AGE_RECIPIENT": "age1fixture",
+            "SOURCE_ENDPOINT": "https://fixture/",
+            "EXPECTED_ENDPOINT_HASH": hashlib.sha256(b"https://fixture").hexdigest(),
+        },
     )
     @patch.object(snapshot, "s3")
     @patch.object(snapshot, "run")
     def test_only_ciphertext_crosses_the_boundary(self, run, s3):
+        with patch.dict(os.environ, {"SOURCE_ENDPOINT": "https://other"}):
+            with self.assertRaisesRegex(ValueError, "endpoint"):
+                snapshot.snapshot()
+            s3.assert_not_called()
         s3.return_value = STATE
         run.return_value = STATE
         with self.assertRaises(ValueError):

@@ -118,6 +118,9 @@ def validate_state(raw):
 
 def snapshot():
     key = os.environ["STATE_KEY"]
+    endpoint = os.environ["SOURCE_ENDPOINT"].rstrip("/")
+    if hashlib.sha256(endpoint.encode()).hexdigest() != os.environ["EXPECTED_ENDPOINT_HASH"]:
+        raise ValueError("Source endpoint differs from the initialized backend")
     raw = s3("SOURCE", key)
     state = validate_state(raw)
     return save(f"{key}/{state['serial']}", raw)

@@ -14,7 +14,7 @@
 
 @test "credentials stay off lint steps and all actions use immutable revisions" {
   for file in .github/workflows/standard-*.yaml; do
-    yq -o json "$file" | jq -e '
+    yq -o json 'explode(.)' "$file" | jq -e '
       all(.jobs[];
         .env.OP_SERVICE_ACCOUNT_TOKEN == null and
         all(.steps[];
@@ -97,4 +97,14 @@ const run = () => check({}, {request: async () => ({data: {jobs}})});
   await assert.rejects(run, /unsuccessful/);
 })();
 JS
+}
+
+@test "backups bracket apply and a failed apply still gets a copy" {
+  yq -o json 'explode(.)' .github/workflows/standard-cd.yaml | jq -e '
+    .jobs as $j |
+    $j.prepare.needs == "plan" and $j.prepare.steps == $j.backup.steps and
+    $j.apply.needs == ["plan", "prepare"] and
+    ($j.apply.if | contains("needs.prepare.result == '\''success'\''")) and
+    $j.backup.needs == ["plan", "apply"] and
+    ($j.backup.if | startswith("always()") and contains("needs.apply.result == '\''failure'\''"))'
 }

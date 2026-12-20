@@ -57,7 +57,7 @@ on:
         type: string
         default: standard
       state_key:
-        description: Existing S3 state object. Require populated state and back it up after apply.
+        description: Existing S3 state object. Require populated state and back it up before and after apply.
         type: string
         default: ""
       state_bucket:
@@ -130,6 +130,7 @@ jobs:
   plan:
     name: Plan
     outputs:
+      endpoint_hash: ${{ steps.protected.outputs.endpoint_hash }}
       artifact: ${{ steps.artifact.outputs.name }}
       checksum: ${{ steps.protected.outputs.checksum }}
       created: ${{ steps.protected.outputs.created }}
@@ -263,13 +264,19 @@ jobs:
           export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
           export -n PLAN_PASSPHRASE
           if [[ -n "$STATE_KEY" ]]; then
-            # Bind the backup to the initialized S3 backend, including partial configurations.
-            jq -e --arg key "$STATE_KEY" --arg bucket "$SOURCE_BUCKET" \
-              '.backend.type == "s3" and .backend.config.key == $key and .backend.config.bucket == $bucket' \
-              "$ROOT/.terraform/terraform.tfstate" >/dev/null || {
-                echo "::error::The backup key must match the initialized backend."
+            if [[ "${TF_WORKSPACE:-default}" != default || "$(tofu -chdir="$ROOT" workspace show)" != default ]]; then
+              echo "::error::State backups require the default workspace."
+              exit 1
+            fi
+            # Only the endpoint hash crosses jobs. Require a matching reader before any apply.
+            endpoint=$(jq -er --arg key "$STATE_KEY" --arg bucket "$SOURCE_BUCKET" '
+              .backend | select(.type == "s3" and .config.key == $key and .config.bucket == $bucket) |
+              (.config.endpoints.s3 // .config.endpoint // env.AWS_ENDPOINT_URL_S3 // env.AWS_ENDPOINT_URL) |
+              select(startswith("https://")) | rtrimstr("/")' "$ROOT/.terraform/terraform.tfstate") || {
+                echo "::error::The backup key, bucket and endpoint must match the initialized backend."
                 exit 1
               }
+            printf 'endpoint_hash=%s\n' "$(printf '%s' "$endpoint" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
           tofu -chdir="$ROOT" plan -input=false -out=tfplan
           # Refuse to upload a plaintext file even if the CLI ignored TF_ENCRYPTION.
@@ -295,11 +302,15 @@ jobs:
               . as $plan |
               [(.resource_changes // [])[] |
                 .change.actions as $actions |
-                select($actions != ["no-op"] and $actions != ["read"]) |
-                if $policy == "state-only" then error("This pilot permits only imports and moves")
+                if $policy == "state-only" then
+                  if $actions != ["no-op"] and $actions != ["read"] then error("This pilot permits only imports and moves")
+                  elif .previous_address or .change.importing then
+                    {address, previous_address, provider_name, importing: .change.importing, identity: .change.before.id}
+                  else empty end
+                elif $actions == ["no-op"] or $actions == ["read"] then empty
                 elif $policy == "vm-maintenance" and .type == "vsphere_virtual_machine" then
                   if ($actions | index("create")) and
-                     (.module_address // "" | startswith("module.template_vms")) and
+                     (.module_address // "" | (. == "module.template_vms" or startswith("module.template_vms["))) and
                      (($plan.variables.template_machines.value[.index].template_name // "") == "" or
                       (.change.after.clone // [] | length) == 0)
                   then error("Cannot create or replace an adopted VM without a clone source")
@@ -321,7 +332,7 @@ jobs:
           if [[ "$review" != "$empty" ]]; then
             if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
                 "$CONFIRM_DELETE_SHA" != "$GITHUB_SHA:$review" ]]; then
-              echo "::error::Review the removals, replacements or VM maintenance. Dispatch only this root on main with confirm_delete_sha=$GITHUB_SHA:$review"
+              echo "::error::Review the removals, imports, moves or VM maintenance. Dispatch only this root on main with confirm_delete_sha=$GITHUB_SHA:$review"
               exit 1
             fi
           elif [[ -n "$CONFIRM_DELETE_SHA" ]]; then
@@ -346,9 +357,55 @@ jobs:
           path: ${{ inputs.root_module_folder_relative_path }}/tfplan
           retention-days: ${{ inputs.protect_plan && 1 || 5 }}
           if-no-files-found: error
+  prepare:
+    name: Back up prior state
+    needs: plan
+    if: inputs.state_key != ''
+    runs-on: ${{ inputs.backup_runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps: &snapshot-steps
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: codelooks-com/terraform-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Install age
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --max-time 90 -o age.tgz \
+            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz' | sha256sum -c -
+          tar -xzf age.tgz age/age
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+      - name: Load 1Password secrets
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
+        with:
+          op_secrets: ${{ inputs.backup_op_secrets }}
+      - name: Encrypt and upload state
+        shell: bash
+        env:
+          STATE_KEY: ${{ inputs.state_key }}
+          SOURCE_BUCKET: ${{ inputs.state_bucket }}
+          DEST_ENDPOINT: ${{ inputs.backup_endpoint }}
+          SOURCE_REGION: auto
+          EXPECTED_ENDPOINT_HASH: ${{ needs.plan.outputs.endpoint_hash }}
+          DEST_REGION: us-east-1
+        run: python3 -I scripts/snapshot.py
   apply:
     name: Apply
-    needs: plan
+    needs: [plan, prepare]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((inputs.state_key == '' && needs.prepare.result == 'skipped') ||
+       (inputs.state_key != '' && needs.prepare.result == 'success'))
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.apply_timeout_minutes }}
     environment: ${{ inputs.apply_environment }}
@@ -452,7 +509,7 @@ jobs:
 
   backup:
     name: Back up state
-    needs: apply
+    needs: [plan, apply]
     # A failed apply can still have changed state. Keep the queue slot until
     # the copy completes. The original failure remains visible.
     if: always() && inputs.state_key != '' && (needs.apply.result == 'success' || needs.apply.result == 'failure')
@@ -460,36 +517,4 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: codelooks-com/terraform-workflows
-          ref: ${{ job.workflow_sha }}
-          persist-credentials: false
-          sparse-checkout: scripts
-      - name: Install age
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSL --proto '=https' --max-time 90 -o age.tgz \
-            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
-          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz' | sha256sum -c -
-          tar -xzf age.tgz age/age
-          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
-      - name: Load 1Password secrets
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
-        with:
-          op_secrets: ${{ inputs.backup_op_secrets }}
-      - name: Encrypt and upload state
-        shell: bash
-        env:
-          STATE_KEY: ${{ inputs.state_key }}
-          SOURCE_BUCKET: ${{ inputs.state_bucket }}
-          DEST_ENDPOINT: ${{ inputs.backup_endpoint }}
-          SOURCE_REGION: auto
-          DEST_REGION: us-east-1
-        run: python3 -I scripts/snapshot.py
+    steps: *snapshot-steps
