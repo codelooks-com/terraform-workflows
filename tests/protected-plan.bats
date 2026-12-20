@@ -11,6 +11,7 @@ setup() {
   export TF_ENCRYPTION="$config"
   export PLAN_PASSPHRASE
   PLAN_PASSPHRASE=$(printf 'a%.0s' {1..64})
+  export STATE_KEY= POLICY=standard
   export ROOT="$BATS_TEST_TMPDIR" ENGINE=tofu ACTION=apply CONFIRM_DELETE_SHA=
   export GITHUB_EVENT_NAME=push GITHUB_SHA=abc GITHUB_REF=refs/heads/main
   echo 'resource "terraform_data" "sample" { input = "test" }' >"$ROOT/main.tf"
@@ -140,4 +141,84 @@ review_plan() {
   PLAN_PASSPHRASE=short run apply_plan
   [ "$status" -ne 0 ]
   [[ "$output" == *"must contain 32 random bytes"* ]]
+}
+
+@test "existing state guard rejects wrong backend coordinates before planning" {
+  export STATE_KEY=fixture SOURCE_BUCKET=source
+  mkdir -p "$ROOT/.terraform"
+  echo '{"backend":{"type":"s3","config":{"key":"other","bucket":"source"}}}' > "$ROOT/.terraform/terraform.tfstate"
+  run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"backup key"* ]]
+  TF_WORKSPACE=canary run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"default workspace"* ]]
+  echo '{"backend":{"type":"s3","config":{"key":"fixture","bucket":"source"}}}' > "$ROOT/.terraform/terraform.tfstate"
+  # Exercise the successful match independently of the real S3 init.
+  guard=${plan%%'# Refuse to upload'*}
+  guard=${guard%tofu *}
+  AWS_ENDPOINT_URL_S3=https://fixture/ bash -c "$guard"
+  grep -Fx "endpoint_hash=$(printf %s https://fixture | sha256sum | cut -d' ' -f1)" "$GITHUB_OUTPUT"
+}
+
+@test "state-only pilot refuses writes but allows unchanged state" {
+  POLICY=state-only run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"only imports and moves"* ]]
+  bash -c "$plan"
+  apply_plan
+  POLICY=state-only bash -c "$plan"
+  : >"$ROOT/main.tf"
+  POLICY=state-only run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"only imports and moves"* ]]
+}
+
+@test "state-only binds imports and moves to a reviewed identity" {
+  export GITHUB_EVENT_NAME=workflow_dispatch POLICY=state-only
+  cat >"$ROOT/main.tf" <<'HCL'
+resource "terraform_data" "sample" {}
+import {
+  to = terraform_data.sample
+  id = "source"
+}
+HCL
+  review_plan
+  export CONFIRM_DELETE_SHA="$confirmation"
+  sed 's/"source"/"different"/' "$ROOT/main.tf" >"$ROOT/other"
+  mv "$ROOT/other" "$ROOT/main.tf"
+  review_plan
+  [[ "$confirmation" != "$CONFIRM_DELETE_SHA" ]]
+  export CONFIRM_DELETE_SHA="$confirmation"
+  bash -c "$plan"
+  apply_plan
+  cat >"$ROOT/main.tf" <<'HCL'
+resource "terraform_data" "target" {}
+moved {
+  from = terraform_data.sample
+  to   = terraform_data.target
+}
+HCL
+  review_plan
+  export CONFIRM_DELETE_SHA="$confirmation"
+  bash -c "$plan"
+  apply_plan
+  jq -e '.resources[0].name == "target"' "$ROOT/terraform.tfstate"
+}
+
+@test "backup and policy inputs must be complete and protected" {
+  check=$(yq -r '.jobs.plan.steps[0].run' .github/workflows/standard-cd.yaml)
+  export HAS_BACKUP=false PROTECTED=false SOURCE_BUCKET= DEST_ENDPOINT=
+  bash -e -c "$check"
+  STATE_KEY=state run bash -e -c "$check"
+  [ "$status" -ne 0 ]
+  export PROTECTED=true STATE_KEY=state HAS_BACKUP=true SOURCE_BUCKET=tfstate DEST_ENDPOINT=https://fixture
+  bash -e -c "$check"
+  for missing in STATE_KEY SOURCE_BUCKET DEST_ENDPOINT; do
+    run env "$missing=" bash -e -c "$check"
+    [ "$status" -ne 0 ]
+  done
+  POLICY=state-only run bash -e -c "$check"
+  [ "$status" -ne 0 ]
+  POLICY=state-only GITHUB_EVENT_NAME=workflow_dispatch bash -e -c "$check"
 }
