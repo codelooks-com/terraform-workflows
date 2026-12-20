@@ -166,9 +166,10 @@ jobs:
           ROOT: ${{ inputs.root_module_folder_relative_path }}
           CONFIRM_DELETE_SHA: ${{ inputs.confirm_delete_sha }}
           # Only the saved plan crosses jobs. Leave backend state encryption unchanged.
+          PLAN_PASSPHRASE: ${{ secrets.PLAN_PASSPHRASE }}
           TF_ENCRYPTION: &plan-encryption |
             key_provider "pbkdf2" "cd" {
-              passphrase = "${{ secrets.PLAN_PASSPHRASE }}"
+              passphrase = "KEY"
             }
             method "aes_gcm" "cd" {
               keys = key_provider.pbkdf2.cd
@@ -183,6 +184,12 @@ jobs:
             echo "::error::Protected deployment requires OpenTofu and an apply plan."
             exit 1
           fi
+          if [[ ! "$PLAN_PASSPHRASE" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::PLAN_PASSPHRASE must contain 32 random bytes encoded as hex."
+            exit 1
+          fi
+          export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
+          unset PLAN_PASSPHRASE
           tofu -chdir="$ROOT" plan -input=false -out=tfplan
           # Refuse to upload a plaintext file even if the CLI ignored TF_ENCRYPTION.
           jq -e '.encrypted_data | type == "string" and length > 0' "$ROOT/tfplan" >/dev/null
@@ -278,8 +285,17 @@ jobs:
         shell: bash
         env:
           ROOT: ${{ inputs.root_module_folder_relative_path }}
+          PLAN_PASSPHRASE: ${{ secrets.PLAN_PASSPHRASE }}
           TF_ENCRYPTION: *plan-encryption
-        run: tofu -chdir="$ROOT" apply -input=false tfplan
+        run: |
+          set -euo pipefail
+          if [[ ! "$PLAN_PASSPHRASE" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::PLAN_PASSPHRASE must contain 32 random bytes encoded as hex."
+            exit 1
+          fi
+          export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
+          unset PLAN_PASSPHRASE
+          tofu -chdir="$ROOT" apply -input=false tfplan
       - name: Apply
         if: "!inputs.protect_plan"
         shell: bash

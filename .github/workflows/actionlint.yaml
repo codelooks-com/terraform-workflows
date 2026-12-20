@@ -21,3 +21,11 @@ jobs:
           persist-credentials: false
       - name: actionlint
         uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: bats opentofu aqua:mikefarah/yq jq
+      - name: Test workflow steps offline
+        run: |
+          mise exec -- bats tests/
+          default_version=$(yq -r '.on.workflow_call.inputs.engine_version.default' .github/workflows/standard-cd.yaml)
+          mise exec "opentofu@$default_version" -- bats tests/protected-plan.bats
