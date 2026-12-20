@@ -11,6 +11,7 @@ setup() {
   export TF_ENCRYPTION="$config"
   export PLAN_PASSPHRASE
   PLAN_PASSPHRASE=$(printf 'a%.0s' {1..64})
+  export STATE_KEY= POLICY=standard
   export ROOT="$BATS_TEST_TMPDIR" ENGINE=tofu ACTION=apply CONFIRM_DELETE_SHA=
   export GITHUB_EVENT_NAME=push GITHUB_SHA=abc GITHUB_REF=refs/heads/main
   echo 'resource "terraform_data" "sample" { input = "test" }' >"$ROOT/main.tf"
@@ -140,4 +141,27 @@ review_plan() {
   PLAN_PASSPHRASE=short run apply_plan
   [ "$status" -ne 0 ]
   [[ "$output" == *"must contain 32 random bytes"* ]]
+}
+
+@test "existing state guard rejects wrong backend coordinates before planning" {
+  export STATE_KEY=fixture SOURCE_BUCKET=source
+  mkdir -p "$ROOT/.terraform"
+  echo '{"backend":{"type":"s3","config":{"key":"other","bucket":"source"}}}' > "$ROOT/.terraform/terraform.tfstate"
+  run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"backup key"* ]]
+  rm "$ROOT/.terraform/terraform.tfstate"
+}
+
+@test "state-only pilot refuses writes but allows an unchanged imported resource" {
+  POLICY=state-only run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"only imports and moves"* ]]
+  bash -c "$plan"
+  apply_plan
+  POLICY=state-only bash -c "$plan"
+  : >"$ROOT/main.tf"
+  POLICY=state-only run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"only imports and moves"* ]]
 }

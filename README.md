@@ -144,6 +144,52 @@ failure, reconcile partial changes, then start a fresh run on current `main`
 or rerun **all** jobs there. A failed-jobs-only retry cannot reuse a plan.
 Encryption does not hide ordinary CLI output, PR comments or drift reports.
 
+### Existing state and recovery copies
+
+Use `state_key`, `state_bucket`, `backup_endpoint`, `backup_runner` and
+`backup_op_secrets` on a protected deployment. The first two must match
+the initialized S3 backend. Empty or missing managed state stops the plan.
+For an intentional first deployment, review the empty state and the target
+account independently before omitting the backup inputs. Enable them as
+soon as the state is populated. Do not use this exception for a lost state.
+
+Select a Linux x64 runner with Python 3, curl with SigV4 support and TLS
+access to both endpoints. The copy job checks out this workflow revision
+with a read-only token and installs a checksum-verified age binary. Provide
+1Password references for the following environment variables.
+
+- `SOURCE_ACCESS_KEY_ID`, `SOURCE_SECRET_ACCESS_KEY` and `SOURCE_ENDPOINT`
+  identify the source store in region `auto`. Prefer a read-only principal.
+- `DEST_ACCESS_KEY_ID`, `DEST_SECRET_ACCESS_KEY` and `DEST_BUCKET` identify
+  the backup writer in region `us-east-1`. Grant write access only to the
+  recovery bucket. Keep separate snapshots beyond the writer's control.
+- `AGE_RECIPIENT` is a public age recipient. Keep its private identity and a
+  read-only recovery credential outside the deployment job.
+
+After a successful or failed apply, CD keeps the state queue slot until the
+backup finishes. Each attempt copies the raw state in memory and encrypts
+it before upload under `<state key>/<serial>/<nonce>-<ciphertext SHA256>.age`.
+A failed backup fails CD. Freeze further changes, verify the applied state
+and retry the copy independently before proceeding. Cancellation, manual
+state edits and writes outside this workflow require separate reconciliation.
+
+For a restore drill, download a selected object with the recovery identity,
+compare its SHA256 with the filename and decrypt with `age -d -i` into an
+isolated, access-restricted directory with no configured backend. Compare
+lineage, serial, resource addresses and provider IDs with the approved copy.
+Keep raw state and keys out of logs, Git and build artifacts. Never push
+over a newer state. Resume one writer at a time after reviewing a fresh plan.
+
+### Workload safeguards
+
+`change_policy` defaults to `standard`. `state-only` requires a manual main
+dispatch and permits reads, imports and address moves without resource writes.
+`vm-maintenance` includes all existing virtual machine mutations in the
+manual confirmation. Treat unknown power intent as protected. Review the
+initial power inventory and backups, then authorize only the intended set
+during a maintenance window. Creating an adopted template VM without a
+clone source is blocked even with confirmation. Restore or import it first.
+
 ### Job timeouts
 
 Each job sets `timeout-minutes` from a `number` input, so a hung job stops well short of
