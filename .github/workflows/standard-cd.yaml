@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       confirm_delete_sha:
-        description: Full commit SHA reviewed for deletes or replacements on a manual run.
+        description: Manual main only. Copy the commit SHA and change digest from the reviewed plan.
         type: string
         default: ""
       azure_oidc:
@@ -96,33 +96,47 @@ on:
 # doesn't grant it. Each caller declares what it needs (CD callers: contents:
 # read; Azure additionally grants id-token: write).
 
+# Keep one slot from plan through apply, shared with drift for this state.
+# A single pending slot would allow a newer run to evict a waiting deployment.
+concurrency:
+  group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-tfstate
+  queue: max
+
 jobs:
   plan:
     name: Plan
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+      checksum: ${{ steps.protected.outputs.checksum }}
+      created: ${{ steps.protected.outputs.created }}
+      attempt: ${{ steps.artifact.outputs.attempt }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.plan_timeout_minutes }}
     environment: ${{ inputs.plan_environment }}
-    concurrency:
-      # Keyed on the ROOT MODULE, not just the repo: matrix callers (terraform-azure-workloads
-      # runs one leg per workload) have a separate state file per root module, so a
-      # repo-wide group makes independent legs queue against each other — and GitHub
-      # cancels the older *waiting* run when a second one arrives, silently leaving a
-      # workload unapplied. Same root module still serialises, which is the point.
-      group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-tfstate
-      cancel-in-progress: false
     env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      ROOT: ${{ inputs.root_module_folder_relative_path }}
       ARM_USE_OIDC: ${{ inputs.azure_oidc }}
       ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
       ARM_CLIENT_ID: ${{ inputs.plan_client_id }}
       ARM_TENANT_ID: ${{ inputs.tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
     steps:
+      - name: Check revision on manual runs and reruns
+        if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+            if (context.ref !== 'refs/heads/main' || context.sha !== data.commit.sha) {
+              core.setFailed('Reconcile any partial deployment and dispatch a fresh plan from current main.');
+            }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup engine
         id: engine
-        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@v1.0.6
+        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           engine: ${{ inputs.engine }}
           engine_version: ${{ inputs.engine_version }}
@@ -137,7 +151,9 @@ jobs:
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
       - name: Load 1Password secrets
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@v1.0.6
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           op_secrets: ${{ inputs.op_secrets }}
       - name: Init
@@ -151,19 +167,20 @@ jobs:
             [ -z "$line" ] && continue
             init_args+=( -backend-config="$line" )
           done <<< "$BACKEND_CONFIG"
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" init -input=false "${init_args[@]}"
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" init -input=false "${init_args[@]}"
       - name: Plan
         if: "!inputs.protect_plan"
         shell: bash
         run: |
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" plan -input=false -out=tfplan ${{ inputs.action == 'destroy' && '-destroy' || '' }}
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" plan -input=false -out=tfplan ${{ inputs.action == 'destroy' && '-destroy' || '' }}
       - name: Plan with protection
+        id: protected
         if: inputs.protect_plan
         shell: bash
         env:
           ENGINE: ${{ steps.engine.outputs.bin }}
           ACTION: ${{ inputs.action }}
-          ROOT: ${{ inputs.root_module_folder_relative_path }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           CONFIRM_DELETE_SHA: ${{ inputs.confirm_delete_sha }}
           # Only the saved plan crosses jobs. Leave backend state encryption unchanged.
           PLAN_PASSPHRASE: ${{ secrets.PLAN_PASSPHRASE }}
@@ -189,28 +206,54 @@ jobs:
             exit 1
           fi
           export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
-          unset PLAN_PASSPHRASE
+          export -n PLAN_PASSPHRASE
           tofu -chdir="$ROOT" plan -input=false -out=tfplan
           # Refuse to upload a plaintext file even if the CLI ignored TF_ENCRYPTION.
           jq -e '.encrypted_data | type == "string" and length > 0' "$ROOT/tfplan" >/dev/null
-          # Inspect only actions. The full JSON contains sensitive values.
-          deletes=$(tofu -chdir="$ROOT" show -json tfplan | jq -er '
-            if .errored == false and (.planned_values | type == "object") then
-              (.resource_changes // []) | map(.change.actions | select(index("delete") or index("forget"))) | length
-            else error("Invalid plan") end')
-          if (( deletes > 0 )) && [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ||
-              "$GITHUB_REF" != refs/heads/main || "$CONFIRM_DELETE_SHA" != "$GITHUB_SHA" ]]; then
-            echo "::error::Review the $deletes deletion(s) or replacement(s) and dispatch main with the exact commit SHA."
+          if [[ ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Cannot identify the reusable workflow revision."
             exit 1
           fi
+          # Hash in a pipeline so the JSON never enters the log.
+          # Include the previous object for providers without an id attribute.
+          # Prefix the hash input with the repository's random key. A published
+          # digest alone must not let readers guess low-entropy before values.
+          review=$({
+            printf '%s\n' "$PLAN_PASSPHRASE"
+            tofu -chdir="$ROOT" show -json tfplan | jq -ceS \
+              --arg repo "$GITHUB_REPOSITORY" --arg root "$ROOT" --arg workflow "$WORKFLOW_SHA" --arg commit "$GITHUB_SHA" '
+              if .errored != false or (.planned_values | type != "object") then error("Invalid plan") else . end |
+              [(.resource_changes // [])[] |
+                select(.change.actions | index("delete") or index("forget")) |
+                {address, deposed, previous_address, provider_name, actions: .change.actions,
+                 identity: (.change.before.id // .change.before)}] |
+              if length == 0 then []
+              else { $repo, $root, $workflow, $commit, changes: sort_by(.address, .deposed) } end
+            '
+          } | sha256sum | cut -d' ' -f1)
+          empty=$(printf '%s\n[]\n' "$PLAN_PASSPHRASE" | sha256sum | cut -d' ' -f1)
+          unset PLAN_PASSPHRASE
+          if [[ "$review" != "$empty" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$CONFIRM_DELETE_SHA" != "$GITHUB_SHA:$review" ]]; then
+              echo "::error::Review the deletions, replacements or removals. Dispatch only this root on main with confirm_delete_sha=$GITHUB_SHA:$review"
+              exit 1
+            fi
+          elif [[ -n "$CONFIRM_DELETE_SHA" ]]; then
+            echo "::error::The reviewed removals no longer match. Re-plan without a confirmation."
+            exit 1
+          fi
+          checksum=$(sha256sum < "$ROOT/tfplan" | cut -d' ' -f1)
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          echo "created=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Artifact name
         id: artifact
         shell: bash
-        # Matrix callers (e.g. terraform-azure-workloads) run several root modules
-        # in one workflow run; a fixed artifact name collides and the apply jobs
-        # download each other's plans ("Saved plan is stale"). Scope the name to
-        # the root module path.
-        run: echo "name=tfplan-$(printf '%s' "${{ inputs.root_module_folder_relative_path }}" | tr './' '--')" >> "$GITHUB_OUTPUT"
+        run: |
+          # Several calls can target the same root within one matrix run.
+          nonce=$(head -c 16 /dev/urandom | sha256sum | cut -d' ' -f1)
+          echo "name=tfplan-$nonce-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload plan artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -224,23 +267,36 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.apply_timeout_minutes }}
     environment: ${{ inputs.apply_environment }}
-    concurrency:
-      # Same group key as the plan job above — see the note there.
-      group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-tfstate
-      cancel-in-progress: false
     env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      ROOT: ${{ inputs.root_module_folder_relative_path }}
       ARM_USE_OIDC: ${{ inputs.azure_oidc }}
       ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
       ARM_CLIENT_ID: ${{ inputs.apply_client_id }}
       ARM_TENANT_ID: ${{ inputs.tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
     steps:
+      - name: Require a plan from this attempt
+        if: needs.plan.outputs.attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo "::error::Re-run all jobs to create a fresh plan."
+          exit 1
+      - name: Check revision on manual runs and reruns
+        if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+            if (context.ref !== 'refs/heads/main' || context.sha !== data.commit.sha) {
+              core.setFailed('Reconcile any partial deployment and dispatch a fresh plan from current main.');
+            }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup engine
         id: engine
-        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@v1.0.6
+        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           engine: ${{ inputs.engine }}
           engine_version: ${{ inputs.engine_version }}
@@ -255,7 +311,9 @@ jobs:
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
       - name: Load 1Password secrets
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@v1.0.6
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           op_secrets: ${{ inputs.op_secrets }}
       - name: Init
@@ -269,24 +327,20 @@ jobs:
             [ -z "$line" ] && continue
             init_args+=( -backend-config="$line" )
           done <<< "$BACKEND_CONFIG"
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" init -input=false "${init_args[@]}"
-      - name: Artifact name
-        id: artifact
-        shell: bash
-        # Must match the plan job's computation exactly.
-        run: echo "name=tfplan-$(printf '%s' "${{ inputs.root_module_folder_relative_path }}" | tr './' '--')" >> "$GITHUB_OUTPUT"
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" init -input=false "${init_args[@]}"
       - name: Download plan artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ steps.artifact.outputs.name }}
+          name: ${{ needs.plan.outputs.artifact }}
           path: ${{ inputs.root_module_folder_relative_path }}
       - name: Apply protected plan
         if: inputs.protect_plan
         shell: bash
         env:
-          ROOT: ${{ inputs.root_module_folder_relative_path }}
           PLAN_PASSPHRASE: ${{ secrets.PLAN_PASSPHRASE }}
           TF_ENCRYPTION: *plan-encryption
+          CREATED: ${{ needs.plan.outputs.created }}
+          CHECKSUM: ${{ needs.plan.outputs.checksum }}
         run: |
           set -euo pipefail
           if [[ ! "$PLAN_PASSPHRASE" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -295,8 +349,18 @@ jobs:
           fi
           export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
           unset PLAN_PASSPHRASE
+          now=$(date +%s)
+          if [[ ! "$CREATED" =~ ^[0-9]{10}$ ]] || (( now < CREATED || now - CREATED >= 86400 )); then
+            echo "::error::Missing or expired plan timestamp. Re-run all jobs."
+            exit 1
+          fi
+          actual=$(sha256sum < "$ROOT/tfplan" | cut -d' ' -f1)
+          if [[ "$actual" != "$CHECKSUM" ]]; then
+            echo "::error::Saved plan differs from the checked plan."
+            exit 1
+          fi
           tofu -chdir="$ROOT" apply -input=false tfplan
       - name: Apply
         if: "!inputs.protect_plan"
         shell: bash
-        run: ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" apply -input=false -auto-approve tfplan
+        run: ${{ steps.engine.outputs.bin }} -chdir="$ROOT" apply -input=false -auto-approve tfplan

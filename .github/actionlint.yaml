@@ -1,0 +1,11 @@
+# actionlint 1.7.12 predates GitHub's queue field. tests/workflows.bats
+# checks the complete concurrency block on both reusable workflows.
+paths:
+  .github/workflows/standard-cd.yaml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'
+      # GitHub.com exposes the called workflow revision on the job context.
+      - '^property "workflow_sha" is not defined in object type \{check_run_id:'
+  .github/workflows/standard-drift.yaml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'
