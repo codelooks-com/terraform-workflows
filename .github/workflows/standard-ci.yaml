@@ -83,7 +83,7 @@ jobs:
       group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-ci-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: false
     env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      ROOT: ${{ inputs.root_module_folder_relative_path }}
       # Azure OIDC: empty/false for non-Azure repos (ignored when no azurerm provider).
       ARM_USE_OIDC: ${{ inputs.azure_oidc }}
       ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
@@ -93,9 +93,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup engine
         id: engine
-        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@v1.0.6
+        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           engine: ${{ inputs.engine }}
           engine_version: ${{ inputs.engine_version }}
@@ -109,28 +111,9 @@ jobs:
             [ -z "$line" ] && continue
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
-      - name: Load 1Password secrets
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@v1.0.6
-        with:
-          op_secrets: ${{ inputs.op_secrets }}
       - name: Format check
         shell: bash
-        run: ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" fmt -check -recursive
-      - name: Init
-        shell: bash
-        env:
-          BACKEND_CONFIG: ${{ inputs.backend_config }}
-        run: |
-          init_args=()
-          while IFS= read -r line; do
-            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            [ -z "$line" ] && continue
-            init_args+=( -backend-config="$line" )
-          done <<< "$BACKEND_CONFIG"
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" init -input=false "${init_args[@]}"
-      - name: Validate
-        shell: bash
-        run: ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" validate
+        run: ${{ steps.engine.outputs.bin }} -chdir="$ROOT" fmt -check -recursive
       - name: Setup TFLint
         uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
         with:
@@ -151,8 +134,29 @@ jobs:
             config_args=( --config "$(pwd)/.tflint.hcl" )
           fi
           tflint --init "${config_args[@]}"
-          cd "${{ inputs.root_module_folder_relative_path }}"
+          cd "$ROOT"
           tflint "${config_args[@]}" --recursive -f compact
+      - name: Load 1Password secrets
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
+        with:
+          op_secrets: ${{ inputs.op_secrets }}
+      - name: Init
+        shell: bash
+        env:
+          BACKEND_CONFIG: ${{ inputs.backend_config }}
+        run: |
+          init_args=()
+          while IFS= read -r line; do
+            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            init_args+=( -backend-config="$line" )
+          done <<< "$BACKEND_CONFIG"
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" init -input=false "${init_args[@]}"
+      - name: Validate
+        shell: bash
+        run: ${{ steps.engine.outputs.bin }} -chdir="$ROOT" validate
       - name: Plan
         id: plan
         shell: bash
@@ -163,7 +167,7 @@ jobs:
           set +e
           # -lock=false: a PR plan is a preview and never writes state, so it takes no lock
           # and cannot block CD. A preview taken mid-apply shows the pre-apply state.
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" plan -input=false -lock=false -no-color > plan.txt 2>&1
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" plan -input=false -lock=false -no-color > plan.txt 2>&1
           code=$?
           echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
 

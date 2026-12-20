@@ -23,10 +23,8 @@
       automerge: false,
     },
     {
-      // The reusable workflows call this repository's own composite actions pinned
-      // to the release tag, and the release procedure rewrites that tag by hand. A
-      // SHA pin can never be kept current (the tag is cut from the merge commit,
-      // which cannot carry its own SHA), so Renovate leaves these references alone.
+      // Pin composite actions to a published commit after reviewing their changes.
+      // A release must resolve every internal action before it is tagged.
       matchPackageNames: ["codelooks-com/terraform-workflows"],
       enabled: false,
     },

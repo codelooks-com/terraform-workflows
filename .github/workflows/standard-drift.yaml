@@ -66,22 +66,20 @@ on:
 # doesn't grant it. Each caller declares what it needs (drift callers: contents:
 # read + issues: write + actions: read, the last for the stale-lock check).
 
+# Keep one slot from plan through apply, shared with drift for this state.
+# A single pending slot would allow a newer run to evict a waiting deployment.
+concurrency:
+  group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-tfstate
+  queue: max
+
 jobs:
   drift:
     name: Detect drift
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     environment: ${{ inputs.environment }}
-    concurrency:
-      # Keyed on the ROOT MODULE, not just the repo: matrix callers (terraform-azure-workloads
-      # runs one leg per workload) have a separate state file per root module, so a
-      # repo-wide group makes independent legs queue against each other — and GitHub
-      # cancels the older *waiting* run when a second one arrives, silently leaving a
-      # workload unapplied. Same root module still serialises, which is the point.
-      group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-tfstate
-      cancel-in-progress: false
     env:
-      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      ROOT: ${{ inputs.root_module_folder_relative_path }}
       ARM_USE_OIDC: ${{ inputs.azure_oidc }}
       ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
       ARM_CLIENT_ID: ${{ inputs.client_id }}
@@ -90,9 +88,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup engine
         id: engine
-        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@v1.0.6
+        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           engine: ${{ inputs.engine }}
           engine_version: ${{ inputs.engine_version }}
@@ -107,7 +107,9 @@ jobs:
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
       - name: Load 1Password secrets
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@v1.0.6
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           op_secrets: ${{ inputs.op_secrets }}
       - name: Init
@@ -121,7 +123,7 @@ jobs:
             [ -z "$line" ] && continue
             init_args+=( -backend-config="$line" )
           done <<< "$BACKEND_CONFIG"
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" init -input=false "${init_args[@]}"
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" init -input=false "${init_args[@]}"
       - name: Plan (detailed exit code)
         id: plan
         shell: bash
@@ -129,7 +131,7 @@ jobs:
           ROOT_MODULE: ${{ inputs.root_module_folder_relative_path }}
         run: |
           set +e
-          ${{ steps.engine.outputs.bin }} -chdir="${{ inputs.root_module_folder_relative_path }}" plan -input=false -lock-timeout=0s -detailed-exitcode -no-color > plan.txt 2>&1
+          ${{ steps.engine.outputs.bin }} -chdir="$ROOT" plan -input=false -lock-timeout=0s -detailed-exitcode -no-color > plan.txt 2>&1
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
           # Artifact name scoped to the root module so matrix callers don't collide,
@@ -261,7 +263,7 @@ jobs:
       - name: Decide
         id: decide
         if: (success() || failure()) && steps.plan.outputs.exit_code != ''
-        uses: codelooks-com/terraform-workflows/.github/actions/drift-decide@v1.0.6
+        uses: codelooks-com/terraform-workflows/.github/actions/drift-decide@badaf985045022775fd59ef1f630de4e31b5a2cd
         with:
           exit_code: ${{ steps.plan.outputs.exit_code }}
       - name: Manage drift issue

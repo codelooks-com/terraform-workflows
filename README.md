@@ -29,28 +29,19 @@ preset) converts tag refs to `SHA # vX.Y.Z` pins and bumps them via PR.
 uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.0.0
 ```
 
-Internal `uses:` references (the composite actions the reusable workflows call) are
-pinned to the release tag itself, so a pinned consumer never executes unpinned code.
+Pin each internal composite action to an existing reviewed commit. After an
+action changes, merge it first. Update the workflow references in a second PR
+and compare the action directories at the pinned commit with the intended
+release. Renovate leaves these internal pins alone.
 
-**Merging dependency bumps.** Renovate's PRs here (third-party action pins, the
-OpenTofu `engine_version` default, tflint) merge on a green `actionlint` run
-once the diff has been read; there is no plan to judge them by. For a consumer
-pinned to a tag the merge changes nothing until the next release is cut by hand
-(below), and the release is where the accumulated bumps are read together. Two
-consumers, terraform-azure-platform and terraform-azure-workloads, call these
-workflows from `main` instead, so for them every merge is a deploy: that is the
-reason `automerge` stays off and a human reads each diff. Majors (`!` titles)
-are read properly before merging. Renovate never touches this repository's
-references to itself: they stay on the tag, because the tag is cut from the
-merge commit and a commit cannot pin its own SHA.
+Review dependency changes before merging. The two Azure callers trust the
+workflow on `main` through their OIDC subjects, so a library merge changes
+their next run. Coordinate any switch to a different ref with federation.
+Keep automerge off and the required `actionlint` check enabled.
 
-**Release procedure** (the tag is self-referencing, so order matters):
-
-1. In the release PR, update every internal `.github/actions/*@<tag>` reference to the
-   new tag name.
-2. Merge the PR.
-3. Immediately tag the merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`.
-   The internal refs cannot resolve until the tag exists, so cut it straight after merging.
+After the checks pass, tag the reviewed merge commit with a new version and
+update pinned consumers through separate PRs. All internal action references
+must resolve before the release is tagged.
 
 ## The `terraform/plan-noop` status
 
@@ -136,11 +127,19 @@ artifact expires after one day. Backend state configuration stays unchanged.
 Use trusted roots and providers. OpenTofu child processes inherit the plan
 encryption settings. The protected steps require jq on the runner.
 
-Protected deployments reject destroy mode. If an apply would delete, replace
-or forget a resource, review the plan and manually dispatch the caller on
-`main` with its full commit SHA as `confirm_delete_sha`. Matrix callers must
-limit a confirmed run to the one reviewed root. A rerun creates a fresh plan,
-so review the current state and any intervening drift first.
+Protected deployments reject destroy mode. When the plan would delete, replace
+or forget an object, review the human-readable plan. Dispatch only that root on
+current `main` with the complete `confirm_delete_sha` value from the error
+(`commit:sha256`). The digest identifies the caller repository, root, commit,
+called workflow revision, destructive addresses, action order and old object
+IDs. When an ID is absent, the digest includes the previous object. Review any
+other additions and updates separately. They fall outside this digest.
+
+The runner needs `sha256sum`. Only an artifact from this attempt with the
+checked checksum and a timestamp under 24 hours old may be applied. After a
+failure, reconcile partial changes, then start a fresh run on current `main`
+or rerun **all** jobs there. A failed-jobs-only retry cannot reuse a plan.
+Encryption does not hide ordinary CLI output, PR comments or drift reports.
 
 ### Job timeouts
 
@@ -160,26 +159,21 @@ measured figures.
 
 ## Concurrency
 
-Every CD plan/apply and drift job takes a concurrency group of
-`<owner/repo>-<root_module_folder_relative_path>-tfstate` with `cancel-in-progress: false`,
-so runs touching the **same state file** serialise rather than racing.
+CD and drift use one workflow-level group per repository and root,
+`<owner/repo>-<root_module_folder_relative_path>-tfstate`. CD holds the
+slot across both environments, including the gap between plan and apply.
+Use a canonical path for each state. Leave the caller free of additional
+single-slot concurrency groups. Independent matrix roots can run together.
 
-`standard-ci` is not in that group. GitHub keeps one pending job per group and
-cancels the older one when another arrives, so while CI shared it, a PR plan
-cancelled a CD apply that was waiting its turn (terraform-azure-platform,
-2026-11-02). CI now groups per PR and root module (`…-ci-<PR number>`) and plans
-with `-lock=false`: a PR plan never writes state, so it takes no lock and cannot
-block an apply, at the cost that a preview taken mid-apply shows the pre-apply
-state. Drift stays in the group, since it needs the lock for its stale-lock
-check, so a scheduled drift run arriving while a CD apply waits can still cancel
-it. That needs two CD runs and the daily drift run to coincide.
+[GitHub queues up to 100 pending runs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+with `queue: max`. Arrival at the queue determines order. Reconcile failed
+migrations before proceeding with dependent merges. Check the deployed SHA
+after a burst of pushes and drain the queue before changing the group.
+Manual runs and reruns must use current `main`. Ordinary pushes can include
+intermediate migrations and stay eligible when another change arrives.
 
-The root module is part of the key on purpose. Matrix callers
-(`terraform-azure-workloads` runs one leg per workload) have a separate state file per
-root module and can safely apply in parallel; a repo-wide key made those legs queue
-against each other, and GitHub cancels the older *waiting* run as soon as a second one
-arrives — so a multi-workload push silently applied only one workload. Single-root repos
-key on the `.` default and are unaffected.
+CI runs in a separate group per PR and root. It plans with `-lock=false` and
+can see an earlier state during an apply. CD and drift keep backend locking.
 
 ## Credential model (1Password)
 
@@ -188,7 +182,8 @@ ARC cluster runners — there are no per-provider GitHub secrets.
 
 - **Cloud runners:** pass an `op_secrets` input (multiline `ENV_NAME=op://vault/item/field`)
   plus a single `OP_SERVICE_ACCOUNT_TOKEN` secret (org-level recommended). The
-  `load-op-secrets` action resolves the references into the job env before init/plan/apply.
+  `load-op-secrets` action alone receives the service token. It resolves the references into the
+  job environment after CI lint and before init/plan/apply.
 - **Cluster (ARC) runners:** creds arrive via the pod's `envFrom`; `load-op-secrets` is a
   no-op when no `OP_SERVICE_ACCOUNT_TOKEN` is set.
 
