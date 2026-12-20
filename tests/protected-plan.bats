@@ -44,6 +44,12 @@ review_plan() {
 @test "an empty root has no resource_changes" {
   : >"$ROOT/main.tf"
   bash -c "$plan"
+  CONFIRM_DELETE_SHA=obsolete run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no longer match"* ]]
+  WORKFLOW_SHA= run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Cannot identify"* ]]
 }
 
 @test "no key or destroy mode cannot produce an uploadable plan" {

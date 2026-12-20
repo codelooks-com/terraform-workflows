@@ -29,3 +29,27 @@ jobs:
           mise exec -- bats tests/
           default_version=$(yq -r '.on.workflow_call.inputs.engine_version.default' .github/workflows/standard-cd.yaml)
           mise exec "opentofu@$default_version" -- bats tests/protected-plan.bats
+
+  # Exercise GitHub's actual reusable-workflow queue and job.workflow_sha.
+  # One independent root and three contenders for the same root. No backend,
+  # provider credentials, deployment environments or external resources.
+  handoff:
+    if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {root: a, run: 1}
+          - {root: a, run: 2}
+          - {root: a, run: 3}
+          - {root: b, run: 1}
+    name: Test ${{ matrix.root }} ${{ matrix.run }}
+    uses: ./.github/workflows/standard-cd.yaml
+    with:
+      root_module_folder_relative_path: tests/fixtures/${{ matrix.root }}
+      plan_environment: ""
+      apply_environment: ""
+      protect_plan: true
+    secrets:
+      # Public fixture key. Never pass a repository secret to these tests.
+      PLAN_PASSPHRASE: "0000000000000000000000000000000000000000000000000000000000000000"

@@ -59,7 +59,7 @@ on:
       OP_SERVICE_ACCOUNT_TOKEN:
         required: false
 
-# No permissions: block here on purpose. Permissions are INHERITED from the
+# No workflow-level permissions block on purpose. Permissions are INHERITED from the
 # calling workflow's job so OIDC callers can grant `id-token: write` while
 # non-OIDC callers don't. A reusable workflow can only DOWNGRADE the caller's
 # token, so hardcoding `id-token: write` makes startup fail for any caller that
@@ -69,27 +69,15 @@ on:
 # id-token: write).
 
 jobs:
-  plan:
-    name: Validate & Plan
-    runs-on: ${{ inputs.runner }}
+  static:
+    name: Format & Lint
+    # A fresh hosted runner keeps PR lint plugins away from ARC pod credentials.
+    runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
-    environment: ${{ inputs.environment }}
-    concurrency:
-      # Its own group per PR and root module, NOT the `-tfstate` group standard-cd and
-      # standard-drift share. GitHub keeps one pending job per group and cancels the older
-      # one when another arrives, so sharing it let a PR plan cancel a CD apply that was
-      # waiting its turn. The plan runs with -lock=false (below), so it never contends with
-      # an apply for the state lock either.
-      group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-ci-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: false
+    permissions:
+      contents: read
     env:
       ROOT: ${{ inputs.root_module_folder_relative_path }}
-      # Azure OIDC: empty/false for non-Azure repos (ignored when no azurerm provider).
-      ARM_USE_OIDC: ${{ inputs.azure_oidc }}
-      ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
-      ARM_CLIENT_ID: ${{ inputs.client_id }}
-      ARM_TENANT_ID: ${{ inputs.tenant_id }}
-      ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,16 +89,6 @@ jobs:
         with:
           engine: ${{ inputs.engine }}
           engine_version: ${{ inputs.engine_version }}
-      - name: Export extra env
-        shell: bash
-        env:
-          EXTRA_ENV: ${{ inputs.extra_env }}
-        run: |
-          while IFS= read -r line; do
-            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            [ -z "$line" ] && continue
-            echo "$line" >> "$GITHUB_ENV"
-          done <<< "$EXTRA_ENV"
       - name: Format check
         shell: bash
         run: ${{ steps.engine.outputs.bin }} -chdir="$ROOT" fmt -check -recursive
@@ -136,6 +114,58 @@ jobs:
           tflint --init "${config_args[@]}"
           cd "$ROOT"
           tflint "${config_args[@]}" --recursive -f compact
+
+  plan:
+    needs: static
+    # A skipped job can satisfy branch protection. Report a failure explicitly.
+    if: always()
+    name: Validate & Plan
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    environment: ${{ inputs.environment }}
+    concurrency:
+      # Its own group per PR and root module, NOT the `-tfstate` group standard-cd and
+      # standard-drift share. GitHub keeps one pending job per group and cancels the older
+      # one when another arrives, so sharing it let a PR plan cancel a CD apply that was
+      # waiting its turn. The plan runs with -lock=false (below), so it never contends with
+      # an apply for the state lock either.
+      group: ${{ github.repository }}-${{ inputs.root_module_folder_relative_path }}-ci-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
+    env:
+      ROOT: ${{ inputs.root_module_folder_relative_path }}
+      # Azure OIDC: empty/false for non-Azure repos (ignored when no azurerm provider).
+      ARM_USE_OIDC: ${{ inputs.azure_oidc }}
+      ARM_USE_AZUREAD: ${{ inputs.azure_oidc }}
+      ARM_CLIENT_ID: ${{ inputs.client_id }}
+      ARM_TENANT_ID: ${{ inputs.tenant_id }}
+      ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
+    steps:
+      - name: Require successful static checks
+        if: always() && needs.static.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::Static checks failed or did not finish."
+          exit 1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup engine
+        id: engine
+        uses: codelooks-com/terraform-workflows/.github/actions/setup-engine@badaf985045022775fd59ef1f630de4e31b5a2cd
+        with:
+          engine: ${{ inputs.engine }}
+          engine_version: ${{ inputs.engine_version }}
+      - name: Export extra env
+        shell: bash
+        env:
+          EXTRA_ENV: ${{ inputs.extra_env }}
+        run: |
+          while IFS= read -r line; do
+            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$EXTRA_ENV"
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -203,7 +233,7 @@ jobs:
       - name: Upload full plan output
         id: upload
         # Runs whenever the plan step produced a file, including when the plan failed.
-        if: (success() || failure()) && hashFiles('plan.txt') != ''
+        if: (success() || failure()) && steps.plan.outputs.exit_code != '' && hashFiles('plan.txt') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.plan.outputs.artifact }}
@@ -212,7 +242,7 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
       - name: Comment plan on PR
-        if: (success() || failure()) && github.event_name == 'pull_request'
+        if: (success() || failure()) && needs.static.result == 'success' && github.event_name == 'pull_request'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           ARTIFACT_NAME: ${{ steps.plan.outputs.artifact }}

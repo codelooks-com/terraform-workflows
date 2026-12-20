@@ -135,7 +135,7 @@ called workflow revision, destructive addresses, action order and old object
 IDs. When an ID is absent, the digest includes the previous object. Review any
 other additions and updates separately. They fall outside this digest.
 
-The runner needs `sha256sum`. Only an artifact from this attempt with the
+The runner needs `sha256sum` and `/dev/urandom`. Only an artifact from this attempt with the
 checked checksum and a timestamp under 24 hours old may be applied. After a
 failure, reconcile partial changes, then start a fresh run on current `main`
 or rerun **all** jobs there. A failed-jobs-only retry cannot reuse a plan.
@@ -172,7 +172,13 @@ after a burst of pushes and drain the queue before changing the group.
 Manual runs and reruns must use current `main`. Ordinary pushes can include
 intermediate migrations and stay eligible when another change arrives.
 
-CI runs in a separate group per PR and root. It plans with `-lock=false` and
+CI runs formatting and TFLint on a fresh GitHub-hosted runner with only
+`contents: read`, before starting the plan on the caller's runner. Lint can
+use local modules without provider credentials. If a rule needs downloaded
+modules, make them available without privileged access before enabling it.
+The required `Validate & Plan` check fails if static checks fail or stop.
+
+CI plans run in a separate group per PR and root. They use `-lock=false` and
 can see an earlier state during an apply. CD and drift keep backend locking.
 
 ## Credential model (1Password)

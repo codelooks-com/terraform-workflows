@@ -26,8 +26,15 @@
       )'
   done
   yq -o json .github/workflows/standard-ci.yaml | jq -e '
-    [.jobs.plan.steps[].name] |
-    index("TFLint") < index("Load 1Password secrets") and index("Load 1Password secrets") < index("Init")'
+    .jobs.static as $s | .jobs.plan as $p |
+    $s.permissions == {"contents":"read"} and $s.environment == null and
+    $s["runs-on"] == "ubuntu-latest" and
+    ($s.steps | map(.name) | contains(["Format check", "TFLint"])) and
+    ($s | tostring | contains("OP_SERVICE_ACCOUNT_TOKEN") | not) and
+    ($p.steps | map(.name) | index("TFLint") == null and index("Load 1Password secrets") < index("Init")) and
+    $p.needs == "static" and $p.if == "always()" and
+    ($p.steps[0].run | contains("exit 1"))'
+  [ "$(yq -r '.jobs.plan.steps[0].if' .github/workflows/standard-ci.yaml)" = "always() && needs.static.result != 'success'" ]
 }
 
 @test "a manual run or rerun stops on a stale revision before either job loads secrets" {
@@ -59,10 +66,10 @@ JS
     (.jobs.plan.steps[] | select(.id == "protected") | .env.WORKFLOW_SHA == "${{ job.workflow_sha }}")'
 }
 
-@test "artifact names distinguish ambiguous paths and attempts" {
+@test "artifact names distinguish repeated invocations and attempts" {
   script=$(yq -r '.jobs.plan.steps[] | select(.id == "artifact").run' .github/workflows/standard-cd.yaml)
   export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/outputs"
-  ROOT=a/b GITHUB_RUN_ATTEMPT=1 bash -e -o pipefail -c "$script"
+  ROOT=a-b GITHUB_RUN_ATTEMPT=1 bash -e -o pipefail -c "$script"
   ROOT=a-b GITHUB_RUN_ATTEMPT=1 bash -e -o pipefail -c "$script"
   ROOT=a-b GITHUB_RUN_ATTEMPT=2 bash -e -o pipefail -c "$script"
   [ "$(grep '^name=' "$GITHUB_OUTPUT" | sort -u | wc -l | tr -d ' ')" = 3 ]
