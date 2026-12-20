@@ -126,6 +126,22 @@ service principals (read-only plan SP, write apply SP) to preserve least privile
 > to `plan_client_id` for symmetry would be a breaking change for every consumer with
 > no privilege benefit — a single-phase workflow has nothing to split.
 
+### Protected deployments
+
+Set `protect_plan: true` on an OpenTofu CD caller and pass a dedicated
+`PLAN_PASSPHRASE` secret (32 random bytes encoded as hex, unique per repository).
+The plan and apply jobs use the same secret. Rotate it between runs. A missing
+or changed key requires a fresh plan. Only the saved plan is encrypted, and the
+artifact expires after one day. Backend state configuration stays unchanged.
+Use trusted roots and providers. OpenTofu child processes inherit the plan
+encryption settings. The protected steps require jq on the runner.
+
+Protected deployments reject destroy mode. If an apply would delete, replace
+or forget a resource, review the plan and manually dispatch the caller on
+`main` with its full commit SHA as `confirm_delete_sha`. Matrix callers must
+limit a confirmed run to the one reviewed root. A rerun creates a fresh plan,
+so review the current state and any intervening drift first.
+
 ### Job timeouts
 
 Each job sets `timeout-minutes` from a `number` input, so a hung job stops well short of
@@ -246,7 +262,7 @@ terraform {
 ## Development
 
 ```bash
-mise install                       # bats, actionlint, pinact
-mise exec -- bats tests/           # unit tests for the composite-action scripts
+mise install                       # bats, actionlint, pinact, OpenTofu, yq and jq
+mise exec -- bats tests/           # composite actions and offline plan protection
 mise exec -- actionlint .github/workflows/*.yaml
 ```
