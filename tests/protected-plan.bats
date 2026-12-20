@@ -23,6 +23,11 @@ setup() {
   bash -c "$plan"
 }
 
+@test "an empty root has no resource_changes" {
+  : >"$ROOT/main.tf"
+  bash -c "$plan"
+}
+
 @test "no key or destroy mode cannot produce an uploadable plan" {
   run env TF_ENCRYPTION="${config//'${{ secrets.PLAN_PASSPHRASE }}'/}" bash -c "$plan"
   [ "$status" -ne 0 ]
@@ -37,6 +42,14 @@ setup() {
   bash -c "$apply"
   echo 'resource "terraform_data" "sample" { triggers_replace = "new" }' >"$ROOT/main.tf"
   run env CONFIRM_DELETE_SHA=abc bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Review the 1 deletion"* ]]
+  GITHUB_EVENT_NAME=workflow_dispatch CONFIRM_DELETE_SHA=abc bash -c "$plan"
+  echo 'removed {
+    from = terraform_data.sample
+    lifecycle { destroy = false }
+  }' >"$ROOT/main.tf"
+  run bash -c "$plan"
   [ "$status" -ne 0 ]
   [[ "$output" == *"Review the 1 deletion"* ]]
   : >"$ROOT/main.tf"

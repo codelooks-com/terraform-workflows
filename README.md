@@ -133,6 +133,8 @@ Set `protect_plan: true` on an OpenTofu CD caller and pass a dedicated
 The plan and apply jobs use the same secret. Rotate it between runs. A missing
 or changed key requires a fresh plan. Only the saved plan is encrypted, and the
 artifact expires after one day. Backend state configuration stays unchanged.
+Use trusted roots and providers. OpenTofu child processes inherit the plan
+encryption settings. The protected steps require jq on the runner.
 
 Protected deployments reject destroy mode. If an apply would delete, replace
 or forget a resource, review the plan and manually dispatch the caller on
@@ -260,7 +262,7 @@ terraform {
 ## Development
 
 ```bash
-mise install                       # bats, actionlint, pinact
-mise exec -- bats tests/           # unit tests for the composite-action scripts
+mise install                       # bats, actionlint, pinact, OpenTofu, yq and jq
+mise exec -- bats tests/           # composite actions and offline plan protection
 mise exec -- actionlint .github/workflows/*.yaml
 ```

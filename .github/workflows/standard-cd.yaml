@@ -84,7 +84,7 @@ on:
         default: ""
     secrets:
       PLAN_PASSPHRASE:
-        description: Repository-specific OpenTofu plan passphrase, required with protect_plan.
+        description: Required with protect_plan. Use 32 random bytes encoded as hex only.
         required: false
       OP_SERVICE_ACCOUNT_TOKEN:
         required: false
@@ -188,7 +188,9 @@ jobs:
           jq -e '.encrypted_data | type == "string" and length > 0' "$ROOT/tfplan" >/dev/null
           # Inspect only actions. The full JSON contains sensitive values.
           deletes=$(tofu -chdir="$ROOT" show -json tfplan | jq -er '
-            .resource_changes | map(.change.actions | select(index("delete") or index("forget"))) | length')
+            if .errored == false and (.planned_values | type == "object") then
+              (.resource_changes // []) | map(.change.actions | select(index("delete") or index("forget"))) | length
+            else error("Invalid plan") end')
           if (( deletes > 0 )) && [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ||
               "$GITHUB_REF" != refs/heads/main || "$CONFIRM_DELETE_SHA" != "$GITHUB_SHA" ]]; then
             echo "::error::Review the $deletes deletion(s) or replacement(s) and dispatch main with the exact commit SHA."
