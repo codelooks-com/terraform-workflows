@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 jobs:
-  actionlint:
+  offline:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,3 +53,41 @@ jobs:
     secrets:
       # Public fixture key. Never pass a repository secret to these tests.
       PLAN_PASSPHRASE: "0000000000000000000000000000000000000000000000000000000000000000"
+
+  # Preserve the required context, including for push, forks and reruns.
+  actionlint:
+    needs: [offline, handoff]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require offline checks
+        if: needs.offline.result != 'success'
+        run: exit 1
+      - name: Verify all first-attempt handoffs and their ordering
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data } = await github.request(
+              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+              { ...context.repo, run_id: context.runId, attempt_number: 1, per_page: 100 }
+            );
+            function time(name, field) {
+              const job = data.jobs.find(j => j.name === name);
+              const value = Date.parse(job?.[field]);
+              if (job?.conclusion !== 'success' || !Number.isFinite(value)) {
+                throw Error('Missing or unsuccessful job ' + name + '. Push a fresh commit to repeat the queue test.');
+              }
+              return value;
+            }
+            function interval(label) {
+              return {start: time(label + ' / Plan', 'started_at'), end: time(label + ' / Apply', 'completed_at')};
+            }
+            interval('Test b 1');
+            const runs = ['Test a 1', 'Test a 2', 'Test a 3'].map(interval).sort((a, b) => a.start - b.start);
+            if (runs.some((run, i) => i && run.start < runs[i - 1].end)) {
+              throw Error('A plan started before the previous apply finished for the same root.');
+            }

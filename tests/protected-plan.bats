@@ -78,6 +78,9 @@ review_plan() {
   [ "$status" -ne 0 ]
   WORKFLOW_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa run bash -c "$plan"
   [ "$status" -ne 0 ]
+  PLAN_PASSPHRASE="${PLAN_PASSPHRASE//a/b}" run bash -c "$plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"confirm_delete_sha="* ]]
   GITHUB_SHA=def run bash -c "$plan"
   [ "$status" -ne 0 ]
   bash -c "$plan"

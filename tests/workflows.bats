@@ -74,3 +74,27 @@ JS
   ROOT=a-b GITHUB_RUN_ATTEMPT=2 bash -e -o pipefail -c "$script"
   [ "$(grep '^name=' "$GITHUB_OUTPUT" | sort -u | wc -l | tr -d ' ')" = 3 ]
 }
+
+@test "required check accepts out-of-order arrivals but rejects overlaps, cancellations and omissions" {
+  SCRIPT=$(yq -r '.jobs.actionlint.steps[-1].with.script' .github/workflows/actionlint.yaml) node <<'JS'
+const assert = require('node:assert/strict');
+const check = new (async () => {}).constructor("context", "github", process.env.SCRIPT);
+const jobs = [];
+for (const [root, start] of [["a 2", 0], ["b 1", 0], ["a 1", 2], ["a 3", 4]]) {
+  for (const stage of ["Plan", "Apply"]) {
+    jobs.push({name: "Test " + root + " / " + stage, conclusion: "success",
+      started_at: new Date(start * 1000).toISOString(), completed_at: new Date((start + 2) * 1000).toISOString()});
+  }
+}
+const run = () => check({}, {request: async () => ({data: {jobs}})});
+(async () => {
+  await run();
+  jobs[4].started_at = jobs[0].started_at;
+  await assert.rejects(run, /previous apply/);
+  jobs[4].conclusion = "cancelled";
+  await assert.rejects(run, /unsuccessful/);
+  jobs.splice(4, 1);
+  await assert.rejects(run, /unsuccessful/);
+})();
+JS
+}

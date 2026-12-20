@@ -206,7 +206,7 @@ jobs:
             exit 1
           fi
           export TF_ENCRYPTION="${TF_ENCRYPTION/KEY/$PLAN_PASSPHRASE}"
-          unset PLAN_PASSPHRASE
+          export -n PLAN_PASSPHRASE
           tofu -chdir="$ROOT" plan -input=false -out=tfplan
           # Refuse to upload a plaintext file even if the CLI ignored TF_ENCRYPTION.
           jq -e '.encrypted_data | type == "string" and length > 0' "$ROOT/tfplan" >/dev/null
@@ -216,17 +216,24 @@ jobs:
           fi
           # Hash in a pipeline so the JSON never enters the log.
           # Include the previous object for providers without an id attribute.
-          review=$(tofu -chdir="$ROOT" show -json tfplan | jq -ceS \
-            --arg repo "$GITHUB_REPOSITORY" --arg root "$ROOT" --arg workflow "$WORKFLOW_SHA" --arg commit "$GITHUB_SHA" '
-            if .errored != false or (.planned_values | type != "object") then error("Invalid plan") end |
-            [(.resource_changes // [])[] |
-              select(.change.actions | index("delete") or index("forget")) |
-              {address, deposed, previous_address, provider_name, actions: .change.actions,
-               identity: (.change.before.id // .change.before)}] |
-            if length == 0 then []
-            else { $repo, $root, $workflow, $commit, changes: sort_by(.address, .deposed) } end
-          ' | sha256sum | cut -d' ' -f1)
-          if [[ "$review" != "$(printf '[]\n' | sha256sum | cut -d' ' -f1)" ]]; then
+          # Prefix the hash input with the repository's random key. A published
+          # digest alone must not let readers guess low-entropy before values.
+          review=$({
+            printf '%s\n' "$PLAN_PASSPHRASE"
+            tofu -chdir="$ROOT" show -json tfplan | jq -ceS \
+              --arg repo "$GITHUB_REPOSITORY" --arg root "$ROOT" --arg workflow "$WORKFLOW_SHA" --arg commit "$GITHUB_SHA" '
+              if .errored != false or (.planned_values | type != "object") then error("Invalid plan") else . end |
+              [(.resource_changes // [])[] |
+                select(.change.actions | index("delete") or index("forget")) |
+                {address, deposed, previous_address, provider_name, actions: .change.actions,
+                 identity: (.change.before.id // .change.before)}] |
+              if length == 0 then []
+              else { $repo, $root, $workflow, $commit, changes: sort_by(.address, .deposed) } end
+            '
+          } | sha256sum | cut -d' ' -f1)
+          empty=$(printf '%s\n[]\n' "$PLAN_PASSPHRASE" | sha256sum | cut -d' ' -f1)
+          unset PLAN_PASSPHRASE
+          if [[ "$review" != "$empty" ]]; then
             if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
                 "$CONFIRM_DELETE_SHA" != "$GITHUB_SHA:$review" ]]; then
               echo "::error::Review the deletions, replacements or removals. Dispatch only this root on main with confirm_delete_sha=$GITHUB_SHA:$review"

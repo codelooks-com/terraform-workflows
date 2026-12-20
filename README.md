@@ -37,7 +37,10 @@ release. Renovate leaves these internal pins alone.
 Review dependency changes before merging. The two Azure callers trust the
 workflow on `main` through their OIDC subjects, so a library merge changes
 their next run. Coordinate any switch to a different ref with federation.
-Keep automerge off and the required `actionlint` check enabled.
+Keep automerge off and the required `actionlint` check enabled. It checks
+lint and offline tests. On same-repository PRs it also checks the successful
+handoffs and non-overlapping intervals of the first queue test. Push a new
+commit to repeat a failed queue test.
 
 After the checks pass, tag the reviewed merge commit with a new version and
 update pinned consumers through separate PRs. All internal action references
@@ -132,7 +135,7 @@ or forget an object, review the human-readable plan. Dispatch only that root on
 current `main` with the complete `confirm_delete_sha` value from the error
 (`commit:sha256`). The digest identifies the caller repository, root, commit,
 called workflow revision, destructive addresses, action order and old object
-IDs. When an ID is absent, the digest includes the previous object. Review any
+IDs. When an ID is absent, the digest includes the previous object. Key rotation invalidates confirmations. Review any
 other additions and updates separately. They fall outside this digest.
 
 The runner needs `sha256sum` and `/dev/urandom`. Only an artifact from this attempt with the
@@ -169,6 +172,9 @@ single-slot concurrency groups. Independent matrix roots can run together.
 with `queue: max`. Arrival at the queue determines order. Reconcile failed
 migrations before proceeding with dependent merges. Check the deployed SHA
 after a burst of pushes and drain the queue before changing the group.
+A pending environment approval holds drift and later deployments for that
+root. Cancel an abandoned run promptly. Approving a plan after 24 hours
+cannot deploy it and requires a fresh run.
 Manual runs and reruns must use current `main`. Ordinary pushes can include
 intermediate migrations and stay eligible when another change arrives.
 
@@ -176,6 +182,7 @@ CI runs formatting and TFLint on a fresh GitHub-hosted runner with only
 `contents: read`, before starting the plan on the caller's runner. Lint can
 use local modules without provider credentials. If a rule needs downloaded
 modules, make them available without privileged access before enabling it.
+Allow GitHub-hosted Linux runners and budget for one static job per root.
 The required `Validate & Plan` check fails if static checks fail or stop.
 
 CI plans run in a separate group per PR and root. They use `-lock=false` and
