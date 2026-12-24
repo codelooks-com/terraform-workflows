@@ -44,7 +44,10 @@ runs:
           held="$(printenv "$name" || true)"
           if [ -n "$held" ]; then
             while IFS= read -r part; do
-              if [ -n "$part" ]; then echo "::add-mask::${part}"; fi
+              # The runner decodes %25 and %0D in command data, so send them encoded.
+              part="${part//'%'/%25}"
+              part="${part//$'\r'/%0D}"
+              if [[ "$part" =~ [^[:space:]] ]]; then echo "::add-mask::${part}"; fi
             done <<< "$held"
             echo "Using runner-provided ${name}."
             continue

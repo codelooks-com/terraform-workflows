@@ -28,6 +28,7 @@ stage() {
 	[[ "$(stage '' "$refs" HELD=x)" == $'skip=true\n::add-mask::x\n'* ]]
 	[[ "$(stage '' "$refs")" == $'skip=true\n1Password load skipped'* ]]
 	[[ "$(stage token '')" == $'skip=true\n1Password load skipped'* ]]
+	[[ "$(stage token "$refs" HELD=$'a%b\rc\n \nd')" == *$'\n::add-mask::a%25b%0Dc\n::add-mask::d\nUsing runner-provided HELD.' ]]
 }
 
 @test "a held variable still has its line checked, and shell variables do not count as held" {
