@@ -30,11 +30,11 @@ on:
         type: string
         default: ""
       azure_oidc:
-        description: 'Authenticate to Azure via GitHub OIDC (federated, no secrets). When true, sets ARM_* env from the inputs below and the job requests an id-token.'
+        description: "Authenticate to Azure via GitHub OIDC (federated, no secrets). When true, sets ARM_* env from the inputs below and the job requests an id-token."
         type: boolean
         default: false
       client_id:
-        description: 'Azure AD application (client) ID for OIDC. Used for the plan/validate phase.'
+        description: "Azure AD application (client) ID for OIDC. Used for the plan/validate phase."
         type: string
         default: ""
       tenant_id:
@@ -44,15 +44,15 @@ on:
         type: string
         default: ""
       backend_config:
-        description: 'Multiline key=value list passed to init as -backend-config (for partial backend blocks, e.g. an empty azurerm block). Empty => bare init.'
+        description: "Multiline key=value list passed to init as -backend-config (for partial backend blocks, e.g. an empty azurerm block). Empty => bare init."
         type: string
         default: ""
       extra_env:
-        description: 'Multiline KEY=value list exported into the job env before init/plan/apply (e.g. provider tuning like AZAPI_RETRY_GET_AFTER_PUT_MAX_TIME).'
+        description: "Multiline KEY=value list exported into the job env before init/plan/apply (e.g. provider tuning like AZAPI_RETRY_GET_AFTER_PUT_MAX_TIME)."
         type: string
         default: ""
       environment:
-        description: 'Optional GitHub Environment to bind the plan job to. Needed when the repo customizes the OIDC subject to require the environment claim. Empty => no environment.'
+        description: "Optional GitHub Environment to bind the plan job to. Needed when the repo customizes the OIDC subject to require the environment claim. Empty => no environment."
         type: string
         default: ""
     secrets:
@@ -169,7 +169,7 @@ jobs:
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@badaf985045022775fd59ef1f630de4e31b5a2cd
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@eef8ee81d91531f20f1090c9a959266b7927b016
         with:
           op_secrets: ${{ inputs.op_secrets }}
       - name: Init
