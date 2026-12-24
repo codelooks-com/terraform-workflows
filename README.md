@@ -6,11 +6,15 @@ Reusable GitHub Actions workflows for the codelooks Terraform/OpenTofu estate.
 
 One family serves the whole estate — Azure and non-Azure alike:
 
-| File | Purpose |
-|------|---------|
-| `standard-ci.yaml` | PR gate: fmt / init / validate / tflint / plan, with a plan comment on the PR and a `terraform/plan-noop` commit status on the PR head (see below). The comment and the job log carry only the last 60,000 characters of a large plan, so both print resource header counts to reconcile against the `Plan:` line, and the full output is uploaded as the `plan-output-<root module>` artifact (14 days). |
-| `standard-cd.yaml` | Push-to-main plan → apply (split plan/apply environments and client IDs), plus manual `apply`/`destroy` dispatch. |
+<!-- markdownlint-disable MD013 -->
+
+| File                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `standard-ci.yaml`    | PR gate: fmt / init / validate / tflint / plan, with a plan comment on the PR and a `terraform/plan-noop` commit status on the PR head (see below). The comment and the job log carry only the last 60,000 characters of a large plan, so both print resource header counts to reconcile against the `Plan:` line, and the full output is uploaded as the `plan-output-<root module>` artifact (14 days).                |
+| `standard-cd.yaml`    | Push-to-main plan → apply (split plan/apply environments and client IDs), plus manual `apply`/`destroy` dispatch.                                                                                                                                                                                                                                                                                                        |
 | `standard-drift.yaml` | Scheduled `-detailed-exitcode` plan that files/updates a `terraform-drift` issue. The issue body leads with the `Plan:` line and resource header counts, and only carries a slice of a large plan (from the first resource header onward where that fits, else the last 60,000 characters); the full output is uploaded as the `drift-plan-<root module>` artifact (14 days). It also raises a stale state lock (below). |
+
+<!-- markdownlint-enable MD013 -->
 
 Azure support is declarative only (the `azure_oidc` flag + ID inputs set `ARM_*` env);
 there are no Azure-specific steps. The legacy `azure-ci`/`azure-cd` family was removed
@@ -53,11 +57,11 @@ commit after the plan. Its context is `terraform/plan-noop`, with
 `/<root_module_folder_relative_path>` appended when the root module is not `.`,
 so matrix legs do not overwrite each other.
 
-| State | When |
-|-------|------|
-| `success` | The plan exited 0, printed `No changes.`, and has no resource headers, no `Plan:` line and no `Changes to Outputs:`. |
+| State     | When                                                                                                                                                                       |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success` | The plan exited 0, printed `No changes.`, and has no resource headers, no `Plan:` line and no `Changes to Outputs:`.                                                       |
 | `pending` | Anything else that planned: creates, updates, replacements, destroys, imports, forgets and output-only changes. Description: "Plan changes infrastructure; merge by hand". |
-| `failure` | The plan failed, or an earlier step stopped it running. |
+| `failure` | The plan failed, or an earlier step stopped it running.                                                                                                                    |
 
 The status is what Renovate reads for a repository that extends
 `github>LukeEvansTech/renovate-config:terraform-plan-gated`: that preset turns
@@ -79,7 +83,7 @@ runs `force-unlock`. `standard-drift` plans with `-lock-timeout=0s`, and when it
 hits that error it reads the lock's ID and creation time. If the lock is over
 an hour old and no other workflow run in the repository is in progress, it
 opens (or updates) one issue labelled `terraform-lock`, titled
-`Terraform state lock stuck: <repo>` (plus ` (<root module>)` when the root is
+`Terraform state lock stuck: <repo>` (plus a space and `(<root module>)` when the root is
 not `.`). The issue carries the lock ID and the exact `force-unlock` command,
 and the run fails. It never unlocks anything itself. A later run that acquires
 the lock closes the issue.
@@ -89,23 +93,23 @@ alongside `issues: write`. Without it, or when the lock's age cannot be read,
 no `terraform-lock` issue is raised and the plan error takes the usual path
 (a failed run and an errored drift issue).
 
-## standard-* inputs
+## standard-\* inputs
 
 All three accept:
 
-| Input | Default | Notes |
-|-------|---------|-------|
-| `engine` | `opentofu` | `opentofu` \| `terraform` (Terraform pending the parity gate). |
-| `engine_version` | `1.12.3` | CLI version (pinned OpenTofu; Renovate bumps the default). Callers should still pin explicitly. |
-| `runner` | `ubuntu-latest` | Pass an ARC scale-set name (e.g. `terraform-vsphere`) to run on the cluster. |
-| `root_module_folder_relative_path` | `.` | Root module location. |
-| `op_secrets` | `""` | Multiline `ENV_NAME=op://vault/item/field` list (cloud runners). |
-| `azure_oidc` | `false` | Authenticate to Azure via GitHub OIDC (federated, no secrets) instead of 1Password. Sets `ARM_*` env and requests an `id-token`. |
-| `tenant_id` | `""` | Azure tenant ID (used when `azure_oidc: true`). |
-| `subscription_id` | `""` | Azure subscription ID (used when `azure_oidc: true`). |
-| `backend_config` | `""` | Multiline `key=value` list passed to `init` as `-backend-config` flags. For repos with a *partial* backend block (e.g. an empty `backend "azurerm" {}`). Empty ⇒ bare `init`. |
-| `extra_env` | `""` | Multiline `KEY=value` list exported into the job env (via `$GITHUB_ENV`) before `init`/`plan`/`apply`. For provider tuning such as `AZAPI_RETRY_GET_AFTER_PUT_MAX_TIME`. Empty ⇒ no-op. |
-| `environment` | `""` | **`standard-ci` / `standard-drift`**: GitHub Environment to bind the plan/drift job to. Needed when the repository customizes its OIDC subject to require the `environment` claim. Empty ⇒ no environment. (`standard-cd` already has `plan_environment`/`apply_environment`.) |
+| Input                              | Default         | Notes                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `engine`                           | `opentofu`      | `opentofu` \| `terraform` (Terraform pending the parity gate).                                                                                                                                                                                                                 |
+| `engine_version`                   | `1.12.3`        | CLI version (pinned OpenTofu; Renovate bumps the default). Callers should still pin explicitly.                                                                                                                                                                                |
+| `runner`                           | `ubuntu-latest` | Pass an ARC scale-set name (e.g. `terraform-vsphere`) to run on the cluster.                                                                                                                                                                                                   |
+| `root_module_folder_relative_path` | `.`             | Root module location.                                                                                                                                                                                                                                                          |
+| `op_secrets`                       | `""`            | Multiline `ENV_NAME=op://vault/item/field` list (cloud runners).                                                                                                                                                                                                               |
+| `azure_oidc`                       | `false`         | Authenticate to Azure via GitHub OIDC (federated, no secrets) instead of 1Password. Sets `ARM_*` env and requests an `id-token`.                                                                                                                                               |
+| `tenant_id`                        | `""`            | Azure tenant ID (used when `azure_oidc: true`).                                                                                                                                                                                                                                |
+| `subscription_id`                  | `""`            | Azure subscription ID (used when `azure_oidc: true`).                                                                                                                                                                                                                          |
+| `backend_config`                   | `""`            | Multiline `key=value` list passed to `init` as `-backend-config` flags. For repos with a _partial_ backend block (e.g. an empty `backend "azurerm" {}`). Empty ⇒ bare `init`.                                                                                                  |
+| `extra_env`                        | `""`            | Multiline `KEY=value` list exported into the job env (via `$GITHUB_ENV`) before `init`/`plan`/`apply`. For provider tuning such as `AZAPI_RETRY_GET_AFTER_PUT_MAX_TIME`. Empty ⇒ no-op.                                                                                        |
+| `environment`                      | `""`            | **`standard-ci` / `standard-drift`**: GitHub Environment to bind the plan/drift job to. Needed when the repository customizes its OIDC subject to require the `environment` claim. Empty ⇒ no environment. (`standard-cd` already has `plan_environment`/`apply_environment`.) |
 
 `standard-ci.yaml` / `standard-drift.yaml` also accept `client_id` (the Azure AD app for
 OIDC). `standard-cd.yaml` additionally requires `plan_environment` and `apply_environment`
@@ -154,7 +158,7 @@ For an intentional first deployment, review the empty state and the target
 account independently before omitting the backup inputs. Enable them as
 soon as the state is populated. Do not use this exception for a lost state.
 
-Select a Linux x64 runner with Python 3, curl with SigV4 support and TLS
+Select a Linux x64 runner with Python 3, cURL with SigV4 support and TLS
 access to both endpoints. The copy job checks out this workflow revision
 with a read-only token and installs a checksum-verified age binary. Provide
 1Password references for the following environment variables.
@@ -247,8 +251,13 @@ ARC cluster runners — there are no per-provider GitHub secrets.
   plus a single `OP_SERVICE_ACCOUNT_TOKEN` secret (org-level recommended). The
   `load-op-secrets` action alone receives the service token. It resolves the references into the
   job environment after CI lint and before init/plan/apply.
-- **Cluster (ARC) runners:** creds arrive via the pod's `envFrom`; `load-op-secrets` is a
-  no-op when no `OP_SERVICE_ACCOUNT_TOKEN` is set.
+- **Cluster (ARC) runners:** creds arrive via the pod's `envFrom`. `load-op-secrets` leaves
+  alone any `op_secrets` variable the runner's environment already holds, masks its value in
+  logs and fetches only the rest, so a caller can keep one `op_secrets` list and move between
+  runner types. It fetches nothing when the runner holds them all or no
+  `OP_SERVICE_ACCOUNT_TOKEN` is set. The same applies to `backup_op_secrets` on the backup
+  runner. A variable set any other way before the step, such as `extra_env`, wins in the
+  same way, so do not reuse those names in `op_secrets`.
 
 Example caller `op_secrets` (nextdns):
 
@@ -275,7 +284,8 @@ job requests an `id-token`. The consumer keeps an `azurerm` backend block in its
 # ci.yaml caller
 jobs:
   ci:
-    permissions: { contents: read, pull-requests: write, statuses: write, id-token: write }
+    permissions:
+      { contents: read, pull-requests: write, statuses: write, id-token: write }
     uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.0.0
     with:
       engine: opentofu
