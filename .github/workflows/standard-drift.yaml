@@ -109,7 +109,7 @@ jobs:
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@c0860e98f7b86ad99c351d517dcd2162f9bf2a95
+        uses: codelooks-com/terraform-workflows/.github/actions/load-op-secrets@eef8ee81d91531f20f1090c9a959266b7927b016
         with:
           op_secrets: ${{ inputs.op_secrets }}
       - name: Init
