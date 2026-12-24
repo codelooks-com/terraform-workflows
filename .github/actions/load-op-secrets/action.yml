@@ -17,9 +17,9 @@ runs:
       # finds in the environment. Each line is checked below, so only NAME=op://... can be staged.
       run: | # zizmor: ignore[github-env]
         set -euo pipefail
-        if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] || [ -z "$(printf '%s' "${OP_SECRETS}" | tr -d '[:space:]')" ]; then
+        if [ -z "$(printf '%s' "${OP_SECRETS}" | tr -d '[:space:]')" ]; then
           echo "skip=true" >> "$GITHUB_OUTPUT"
-          echo "1Password load skipped (no OP_SERVICE_ACCOUNT_TOKEN or no op_secrets); using runner-provided env."
+          echo "1Password load skipped (no op_secrets); using runner-provided env."
           exit 0
         fi
         # Stage each ENV=op://ref line into $GITHUB_ENV so load-secrets-action resolves it.
@@ -38,18 +38,25 @@ runs:
               exit 1
               ;;
           esac
-          # A cluster runner's pod environment already holds this one, so fetching it again
-          # would only spend the service account's request allowance.
-          if [ -n "${!name:-}" ]; then
+          # A cluster runner's pod environment already holds this one, so fetching it again would
+          # only spend the service account's request allowance. Mask it as the fetch would have.
+          # printenv, not ${!name}: shell variables such as HOSTNAME or this script's own must not count.
+          held="$(printenv "$name" || true)"
+          if [ -n "$held" ]; then
+            while IFS= read -r part; do
+              if [ -n "$part" ]; then echo "::add-mask::${part}"; fi
+            done <<< "$held"
             echo "Using runner-provided ${name}."
             continue
           fi
+          # Without a token nothing can fetch it; the job runs on what the runner provides.
+          [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] || continue
           echo "$trimmed" >> "$GITHUB_ENV"
           staged=$((staged + 1))
         done <<< "$OP_SECRETS"
         if [ "$staged" -eq 0 ]; then
           echo "skip=true" >> "$GITHUB_OUTPUT"
-          echo "1Password load skipped (the runner provides every op_secrets variable)."
+          echo "1Password load skipped (no OP_SERVICE_ACCOUNT_TOKEN, or the runner provides every variable)."
           exit 0
         fi
         echo "skip=false" >> "$GITHUB_OUTPUT"
