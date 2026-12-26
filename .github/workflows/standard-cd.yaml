@@ -52,6 +52,10 @@ on:
         description: Encrypt the OpenTofu plan and require explicit confirmation for deletions.
         type: boolean
         default: false
+      allow_unprotected_plan:
+        description: Accept an unencrypted plan artifact when protect_plan is false. No effect with protect_plan.
+        type: boolean
+        default: false
       change_policy:
         description: Standard protection, state-only imports and moves, or explicit VM maintenance.
         type: string
@@ -174,6 +178,12 @@ jobs:
             echo "::error::Supply state_key, state_bucket, backup_endpoint and backup_op_secrets together."
             exit 1
           fi
+      - name: Require a protected plan or an explicit choice
+        if: "!inputs.protect_plan && !inputs.allow_unprotected_plan"
+        shell: bash
+        run: |
+          echo "::error::Set protect_plan: true, or set allow_unprotected_plan: true to accept an unencrypted plan artifact."
+          exit 1
       - name: Check revision on manual runs and reruns
         if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
