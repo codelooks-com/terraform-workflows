@@ -272,6 +272,49 @@ op_secrets: |
 **Prerequisite:** a 1Password service account with read access to the relevant vault(s),
 token stored as the `OP_SERVICE_ACCOUNT_TOKEN` GitHub secret (org-level on codelooks-com).
 
+## Credential model (environment secrets)
+
+A caller can keep the values a job needs in a secret of the GitHub Environment the job
+runs in and pass it as `TF_ENV`. Each environment has its own copy, so the PR plan, the
+CD plan and the apply can each receive different values.
+
+```yaml
+jobs:
+  ci:
+    uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@<sha> # vX.Y.Z
+    with:
+      environment: example-pr
+    secrets:
+      TF_ENV: ${{ secrets.TF_ENV }}
+```
+
+- `TF_ENV` holds one `NAME=value` per line. Blank lines and lines starting with `#` are
+  skipped. A value is everything after the first `=` and must fit on one line.
+- The plan, apply and drift jobs mask every value and export it after `extra_env` and
+  before the 1Password load. A name set here is not fetched again from `op_secrets`, so a
+  caller can move one variable at a time.
+- `PATH`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `LD_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`
+  and `OP_*` are refused. A line in any other form stops the job before anything is
+  exported, and only its line number is reported.
+- Every value is masked in logs. Keep ordinary settings in `extra_env`.
+- Bind `standard-ci` and `standard-drift` with `environment`. `standard-cd` reads the
+  secret once in `plan_environment` and once in `apply_environment`. It applies a saved
+  plan, so give both the same `TF_VAR_*` values.
+- The caller passes the secret by name as above. A secret of the environment takes
+  precedence over a repository or organization secret of the same name. Without the
+  secret the step exports nothing.
+
+`PLAN_PASSPHRASE` can be a secret of the plan and apply environments in the same way.
+
+`scripts/set-env-secret.sh` fills these secrets with the `gh` and `op` CLIs of the
+signed-in user. It reads a file of `NAME=op://vault/item/field` lines, sends the resolved
+lines to `gh secret set` on standard input and prints the names only.
+
+```bash
+scripts/set-env-secret.sh values <owner/repo> <environment> <references file>
+scripts/set-env-secret.sh plan-key <owner/repo> <plan environment> <apply environment>
+```
+
 ## Credential model (Azure OIDC — federated, no secrets)
 
 Azure repos can skip 1Password entirely and authenticate with **GitHub OIDC federated
