@@ -120,7 +120,8 @@ jobs:
     # A skipped job can satisfy branch protection. Report a failure explicitly.
     if: always()
     name: Validate & Plan
-    runs-on: ${{ inputs.runner }}
+    # A pull request from another repository gets a hosted runner, where the job fails below.
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     environment: ${{ inputs.environment }}
     concurrency:
@@ -145,6 +146,12 @@ jobs:
         shell: bash
         run: |
           echo "::error::Static checks failed or did not finish."
+          exit 1
+      - name: Require a pull request from this repository
+        if: github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository
+        shell: bash
+        run: |
+          echo "::error::The plan runs only for pull requests from a branch of this repository."
           exit 1
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
