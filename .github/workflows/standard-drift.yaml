@@ -58,6 +58,11 @@ on:
     secrets:
       OP_SERVICE_ACCOUNT_TOKEN:
         required: false
+      TF_ENV:
+        description: >-
+          Optional multiline NAME=value list, normally a secret of the job's GitHub
+          Environment. Exported and masked before the 1Password load.
+        required: false
 
 # No permissions: block here on purpose. Permissions are INHERITED from the
 # calling workflow's job so OIDC callers can grant `id-token: write` while
@@ -106,6 +111,45 @@ jobs:
             [ -z "$line" ] && continue
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
+      - name: Load environment values
+        shell: bash
+        env:
+          TF_ENV: ${{ secrets.TF_ENV }}
+        # Writing to $GITHUB_ENV is the point of this step. Each line is checked below, so only
+        # NAME=value with an allowed name is exported, and each value is masked first.
+        run: | # zizmor: ignore[github-env]
+          set -euo pipefail
+          if [[ ! "$TF_ENV" =~ [^[:space:]] ]]; then
+            echo "No TF_ENV secret passed. Nothing to export."
+            exit 0
+          fi
+          exported="" names="" number=0
+          while IFS= read -r line; do
+            number=$((number + 1))
+            line="${line%$'\r'}"
+            line="${line#"${line%%[![:space:]]*}"}"
+            case "$line" in '' | '#'*) continue ;; esac
+            # Report the line number only. A malformed line can be part of a value.
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:cntrl:]]*[^[:cntrl:][:space:]][^[:cntrl:]]*$ ]]; then
+              echo "::error::TF_ENV line ${number} is not NAME=value with the value on the same line."
+              exit 1
+            fi
+            name="${line%%=*}"
+            case "$name" in
+              PATH | BASH_ENV | ENV | NODE_OPTIONS | LD_* | GITHUB_* | RUNNER_* | ACTIONS_* | OP_*)
+                echo "::error::TF_ENV may not set reserved variable '${name}'."
+                exit 1
+                ;;
+            esac
+            value="${line#*=}"
+            # The runner decodes %25 in command data, so send it encoded.
+            echo "::add-mask::${value//'%'/%25}"
+            exported+="${line}"$'\n'
+            names+=" ${name}"
+          done <<< "$TF_ENV"
+          # Export only after every line has passed.
+          printf '%s' "$exported" >> "$GITHUB_ENV"
+          echo "Exported from TF_ENV:${names:- nothing}"
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
