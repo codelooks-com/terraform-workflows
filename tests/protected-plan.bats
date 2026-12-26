@@ -207,7 +207,7 @@ HCL
 }
 
 @test "backup and policy inputs must be complete and protected" {
-  check=$(yq -r '.jobs.plan.steps[0].run' .github/workflows/standard-cd.yaml)
+  check=$(yq -r '.jobs.plan.steps[] | select(.name == "Check deployment policy").run' .github/workflows/standard-cd.yaml)
   export HAS_BACKUP=false PROTECTED=false SOURCE_BUCKET= DEST_ENDPOINT=
   bash -e -c "$check"
   STATE_KEY=state run bash -e -c "$check"

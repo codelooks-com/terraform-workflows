@@ -124,6 +124,14 @@ service principals (read-only plan SP, write apply SP) to preserve least privile
 > to `plan_client_id` for symmetry would be a breaking change for every consumer with
 > no privilege benefit — a single-phase workflow has nothing to split.
 
+### Runs on `main`
+
+`standard-cd` and `standard-drift` run on `main` only. On any other ref the plan,
+apply and drift jobs stop at their start, before checkout and before any value is
+loaded. This holds for every event, including a manual dispatch from a branch. A
+caller that needs another ref sets `allow_other_refs: true`. The input defaults to
+`false`. `standard-ci` is not affected.
+
 ### Protected deployments
 
 Set `protect_plan: true` on an OpenTofu CD caller and pass a dedicated

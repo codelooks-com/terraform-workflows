@@ -51,6 +51,8 @@ jobs:
       plan_environment: ""
       apply_environment: ""
       protect_plan: true
+      # These calls run on pull requests, so the ref is never main.
+      allow_other_refs: true
     secrets:
       # Public fixture key. Never pass a repository secret to these tests.
       PLAN_PASSPHRASE: "0000000000000000000000000000000000000000000000000000000000000000"

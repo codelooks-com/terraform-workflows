@@ -55,6 +55,10 @@ on:
         description: "Optional GitHub Environment to bind the drift job to. Needed when the OIDC federated credential subject requires the environment claim (e.g. terraform-azure-workloads). Empty => no environment."
         type: string
         default: ""
+      allow_other_refs:
+        description: Accept a run on a ref other than main. Without it the drift job stops at its start.
+        type: boolean
+        default: false
     secrets:
       OP_SERVICE_ACCOUNT_TOKEN:
         required: false
@@ -91,6 +95,20 @@ jobs:
       ARM_TENANT_ID: ${{ inputs.tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
     steps:
+      - name: Require the main branch or an explicit choice
+        shell: bash
+        env:
+          ALLOW_OTHER_REFS: ${{ inputs.allow_other_refs }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            exit 0
+          fi
+          if [[ "$ALLOW_OTHER_REFS" == true ]]; then
+            echo "Not on main. Continuing because allow_other_refs is set."
+            exit 0
+          fi
+          echo "::error::This workflow runs on main only. Start the run on main, or set allow_other_refs: true in the caller."
+          exit 1
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
