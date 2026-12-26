@@ -290,13 +290,16 @@ jobs:
 
 - `TF_ENV` holds one `NAME=value` per line. Blank lines and lines starting with `#` are
   skipped. A value is everything after the first `=` and must fit on one line.
-- The plan, apply and drift jobs mask every value and export it after `extra_env` and
-  before the 1Password load. A name set here is not fetched again from `op_secrets`, so a
-  caller can move one variable at a time.
+- The plan, apply and drift jobs export every value after `extra_env` and before the
+  1Password load. A name set here is not fetched again from `op_secrets`, so a caller
+  can move one variable at a time.
 - `PATH`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `LD_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`
   and `OP_*` are refused. A line in any other form stops the job before anything is
   exported, and only its line number is reported.
-- Every value is masked in logs. Keep ordinary settings in `extra_env`.
+- A value of 8 characters or more is masked in logs. A shorter one is exported without a
+  mask and the step lists its name: a mask that short would replace the same text all
+  over the log, and the runner drops a job output that contains a masked string. Keep
+  ordinary settings in `extra_env`.
 - Bind `standard-ci` and `standard-drift` with `environment`. `standard-cd` reads the
   secret once in `plan_environment` and once in `apply_environment`. It applies a saved
   plan, so give both the same `TF_VAR_*` values.

@@ -16,8 +16,13 @@ export_values() {
 }
 
 @test "each value is masked and exported under its name" {
-	values=$'# state\nAWS_ACCESS_KEY_ID=abc\r\n\n  TF_VAR_token=a=b%c d\n'
-	[ "$(export_values "$values")" = $'AWS_ACCESS_KEY_ID=abc\nTF_VAR_token=a=b%c d\n::add-mask::abc\n::add-mask::a=b%25c d\nExported from TF_ENV: AWS_ACCESS_KEY_ID TF_VAR_token' ]
+	values=$'# state\nAWS_ACCESS_KEY_ID=abcdefgh\r\n\n  TF_VAR_token=a=b%c de\n'
+	[ "$(export_values "$values")" = $'AWS_ACCESS_KEY_ID=abcdefgh\nTF_VAR_token=a=b%c de\n::add-mask::abcdefgh\n::add-mask::a=b%25c de\nExported from TF_ENV: AWS_ACCESS_KEY_ID TF_VAR_token' ]
+}
+
+@test "a value shorter than 8 characters is exported without a mask and its name is listed" {
+	values=$'TF_VAR_one=-\nTF_VAR_region=auto\nTF_VAR_seven=1234567\nTF_VAR_eight=12345678\n'
+	[ "$(export_values "$values")" = $'TF_VAR_one=-\nTF_VAR_region=auto\nTF_VAR_seven=1234567\nTF_VAR_eight=12345678\n::add-mask::12345678\nExported from TF_ENV: TF_VAR_one TF_VAR_region TF_VAR_seven TF_VAR_eight\nNot masked, shorter than 8 characters: TF_VAR_one TF_VAR_region TF_VAR_seven' ]
 }
 
 @test "nothing is exported without the secret" {

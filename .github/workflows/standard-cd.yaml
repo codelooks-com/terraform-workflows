@@ -221,7 +221,7 @@ jobs:
             echo "No TF_ENV secret passed. Nothing to export."
             exit 0
           fi
-          exported="" names="" number=0
+          exported="" names="" unmasked="" number=0
           while IFS= read -r line; do
             number=$((number + 1))
             line="${line%$'\r'}"
@@ -240,14 +240,22 @@ jobs:
                 ;;
             esac
             value="${line#*=}"
-            # The runner decodes %25 in command data, so send it encoded.
-            echo "::add-mask::${value//'%'/%25}"
+            if (( ${#value} < 8 )); then
+              # A mask this short would replace the same text all over the log and in job outputs.
+              unmasked+=" ${name}"
+            else
+              # The runner decodes %25 in command data, so send it encoded.
+              echo "::add-mask::${value//'%'/%25}"
+            fi
             exported+="${line}"$'\n'
             names+=" ${name}"
           done <<< "$TF_ENV"
           # Export only after every line has passed.
           printf '%s' "$exported" >> "$GITHUB_ENV"
           echo "Exported from TF_ENV:${names:- nothing}"
+          if [[ -n "$unmasked" ]]; then
+            echo "Not masked, shorter than 8 characters:${unmasked}"
+          fi
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
