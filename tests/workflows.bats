@@ -40,23 +40,32 @@
 @test "a manual run or rerun stops on a stale revision before either job loads secrets" {
   file=.github/workflows/standard-cd.yaml
   for job in plan apply; do
-    step=$(yq -o json ".jobs.$job.steps" "$file" | jq -ce '
+    step=$(yq -o json "explode(.) | .jobs.$job.steps" "$file" | jq -ce '
       (map(.name) | index("Check revision on manual runs and reruns") < index("Load 1Password secrets")) as $early |
       .[] | select($early and .name == "Check revision on manual runs and reruns")')
     [ "$(jq -r '.if' <<< "$step")" = "github.event_name == 'workflow_dispatch' || github.run_attempt > 1" ]
+    [ "$(jq -r '.env.ALLOW_OTHER_REFS' <<< "$step")" = '${{ inputs.allow_other_refs }}' ]
     SCRIPT=$(jq -r '.with.script' <<< "$step") node <<'JS'
 const assert = require('node:assert/strict');
 const AsyncFunction = (async () => {}).constructor;
 const check = new AsyncFunction("context", "github", "core", process.env.SCRIPT);
-const github = {rest: {repos: {getBranch: async ({branch}) => {
-  assert.equal(branch, "main");
-  return {data: {commit: {sha: "head"}}};
-}}}};
 (async () => {
-  for (const [ref, sha, expected] of [["main","old",true], ["other","head",true], ["main","head",false]]) {
-    let failed = false;
-    await check({ref: "refs/heads/" + ref, sha}, github, {setFailed() { failed = true; }});
-    assert.equal(failed, expected);
+  for (const allow of ["true", "false"]) {
+    process.env.ALLOW_OTHER_REFS = allow;
+    for (const ref of ["refs/heads/main", "refs/heads/feature/test", "refs/tags/main", "refs/pull/7/merge"]) {
+      const permitted = ref === "refs/heads/main" || (ref === "refs/heads/feature/test" && allow === "true");
+      for (const sha of ["head", "old"]) {
+        let failed = false, reads = 0;
+        const github = {rest: {repos: {getBranch: async ({branch}) => {
+          reads++;
+          assert.equal("refs/heads/" + branch, ref);
+          return {data: {commit: {sha: "head"}}};
+        }}}};
+        await check({ref, sha}, github, {setFailed() { failed = true; }});
+        assert.equal(failed, !permitted || sha !== "head");
+        assert.equal(reads, Number(permitted));
+      }
+    }
   }
 })();
 JS

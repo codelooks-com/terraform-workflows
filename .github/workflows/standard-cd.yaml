@@ -56,6 +56,10 @@ on:
         description: Accept an unencrypted plan artifact when protect_plan is false. No effect with protect_plan.
         type: boolean
         default: false
+      allow_other_refs:
+        description: Allow other branches or a first-attempt pull request merge ref. Without it the plan and apply jobs stop at their start.
+        type: boolean
+        default: false
       change_policy:
         description: Standard protection, state-only imports and moves, or explicit VM maintenance.
         type: string
@@ -155,6 +159,24 @@ jobs:
       ARM_TENANT_ID: ${{ inputs.tenant_id }}
       ARM_SUBSCRIPTION_ID: ${{ inputs.subscription_id }}
     steps:
+      - &require-main
+        name: Require the main branch or an explicit choice
+        shell: bash
+        env:
+          ALLOW_OTHER_REFS: ${{ inputs.allow_other_refs }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            exit 0
+          fi
+          if [[ "$ALLOW_OTHER_REFS" == true && (
+            "$GITHUB_REF" == refs/heads/?* ||
+            ( "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ )
+          ) ]]; then
+            echo "Not on main. Continuing because allow_other_refs is set."
+            exit 0
+          fi
+          echo "::error::This workflow runs on main only. Start the run on main, or set allow_other_refs: true in the caller."
+          exit 1
       - name: Check deployment policy
         shell: bash
         env:
@@ -189,14 +211,23 @@ jobs:
         run: |
           echo "::error::Set protect_plan: true, or set allow_unprotected_plan: true to accept an unencrypted plan artifact."
           exit 1
-      - name: Check revision on manual runs and reruns
+      - &check-revision
+        name: Check revision on manual runs and reruns
         if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ALLOW_OTHER_REFS: ${{ inputs.allow_other_refs }}
         with:
           script: |
-            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
-            if (context.ref !== 'refs/heads/main' || context.sha !== data.commit.sha) {
-              core.setFailed('Reconcile any partial deployment and dispatch a fresh plan from current main.');
+            const prefix = 'refs/heads/';
+            const branch = context.ref.startsWith(prefix) && context.ref.slice(prefix.length);
+            if (!branch || (branch !== 'main' && process.env.ALLOW_OTHER_REFS !== 'true')) {
+              core.setFailed('Dispatch a fresh plan from a permitted branch.');
+              return;
+            }
+            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch });
+            if (context.sha !== data.commit.sha) {
+              core.setFailed('Reconcile any partial deployment and dispatch a fresh plan from the current branch head.');
             }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -486,15 +517,8 @@ jobs:
         run: |
           echo "::error::Re-run all jobs to create a fresh plan."
           exit 1
-      - name: Check revision on manual runs and reruns
-        if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
-            if (context.ref !== 'refs/heads/main' || context.sha !== data.commit.sha) {
-              core.setFailed('Reconcile any partial deployment and dispatch a fresh plan from current main.');
-            }
+      - *require-main
+      - *check-revision
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
