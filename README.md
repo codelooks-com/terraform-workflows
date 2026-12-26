@@ -148,6 +148,12 @@ failure, reconcile partial changes, then start a fresh run on current `main`
 or rerun **all** jobs there. A failed-jobs-only retry cannot reuse a plan.
 Encryption does not hide ordinary CLI output, PR comments or drift reports.
 
+An unprotected plan artifact can contain sensitive values. Without
+`protect_plan: true`, the plan job stops at its start, before it creates or
+uploads a plan. A caller that cannot use protection, for example with Terraform
+or in destroy mode, sets `allow_unprotected_plan: true` to continue. The input
+defaults to `false` and has no effect on a protected deployment.
+
 ### Existing state and recovery copies
 
 Use `state_key`, `state_bucket`, `backup_endpoint`, `backup_runner` and
@@ -238,6 +244,9 @@ use local modules without provider credentials. If a rule needs downloaded
 modules, make them available without privileged access before enabling it.
 Allow GitHub-hosted Linux runners and budget for one static job per root.
 The required `Validate & Plan` check fails if static checks fail or stop.
+It also fails for a pull request from another repository. In that case the job
+runs on a GitHub-hosted runner and stops before checkout and before it loads
+1Password secrets. Push the branch to the repository itself to get a plan.
 
 CI plans run in a separate group per PR and root. They use `-lock=false` and
 can see an earlier state during an apply. CD and drift keep backend locking.
@@ -322,9 +331,13 @@ terraform {
 1. Add the R2 backend block (migrate state with `tofu init -migrate-state` if needed).
 2. Add three thin caller workflows (`ci.yaml`, `cd.yaml`, `drift.yaml`) calling the
    `standard-*` reusable workflows.
-3. Create GitHub Environments; add a required reviewer to the apply environment for
+3. Set `protect_plan: true` in `cd.yaml` and pass a `PLAN_PASSPHRASE` secret
+   (see [Protected deployments](#protected-deployments)). An unprotected plan artifact
+   can contain sensitive values, so `standard-cd` stops without `protect_plan` unless
+   the caller sets `allow_unprotected_plan: true`.
+4. Create GitHub Environments; add a required reviewer to the apply environment for
    sensitive/on-prem repos.
-4. Set R2 + provider secrets (cloud repos) or ensure the ARC runner secret carries them
+5. Set R2 + provider secrets (cloud repos) or ensure the ARC runner secret carries them
    (cluster repos).
 
 ## Development
