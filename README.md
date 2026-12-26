@@ -130,7 +130,11 @@ service principals (read-only plan SP, write apply SP) to preserve least privile
 apply and drift jobs stop at their start, before checkout and before any value is
 loaded. This holds for every event, including a manual dispatch from a branch. A
 caller that needs another ref sets `allow_other_refs: true`. The input defaults to
-`false`. `standard-ci` is not affected.
+`false`. With this option, CD checks the selected branch's current commit before
+both plan and apply on manual runs and reruns. Tags stay blocked. An opted-in
+pull request can use its merge ref on the first attempt for the queue test.
+Main-only change policies and environment rules still apply. `standard-ci` is
+not affected.
 
 ### Protected deployments
 
