@@ -30,7 +30,7 @@ this repo's `main` executes in every apply pipeline in the estate. Renovate (hou
 preset) converts tag refs to `SHA # vX.Y.Z` pins and bumps them via PR.
 
 ```yaml
-uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.0.0
+uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.4.0
 ```
 
 Pin each internal composite action to an existing reviewed commit. After an
@@ -372,7 +372,7 @@ jobs:
   ci:
     permissions:
       { contents: read, pull-requests: write, statuses: write, id-token: write }
-    uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.0.0
+    uses: codelooks-com/terraform-workflows/.github/workflows/standard-ci.yaml@v1.4.0
     with:
       engine: opentofu
       azure_oidc: true
