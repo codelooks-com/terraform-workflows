@@ -266,7 +266,10 @@ Allow GitHub-hosted Linux runners and budget for one static job per root.
 The required `Validate & Plan` check fails if static checks fail or stop.
 It also fails for a pull request from another repository. In that case the job
 runs on a GitHub-hosted runner and stops before checkout and before it loads
-1Password secrets. Push the branch to the repository itself to get a plan.
+1Password secrets. Before moving changes from a fork to a branch in the
+caller repository, have a maintainer review the exact revision, including
+workflow changes. Repeat the review before pushing further changes from
+the fork to that branch.
 
 **Actions Runner Controller (ARC).** The hosted fork check first shipped in
 `v1.4.0` and applies only to the `Validate & Plan` job in `standard-ci`.
