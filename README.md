@@ -160,11 +160,17 @@ failure, reconcile partial changes, then start a fresh run on current `main`
 or rerun **all** jobs there. A failed-jobs-only retry cannot reuse a plan.
 Encryption does not hide ordinary CLI output, PR comments or drift reports.
 
-An unprotected plan artifact can contain sensitive values. Without
-`protect_plan: true`, the plan job stops at its start, before it creates or
-uploads a plan. A caller that cannot use protection, for example with Terraform
-or in destroy mode, sets `allow_unprotected_plan: true` to continue. The input
-defaults to `false` and has no effect on a protected deployment.
+An unprotected plan artifact can contain sensitive values. When both
+`protect_plan` and `allow_unprotected_plan` are false, the plan job stops
+before creating or uploading a plan. `allow_unprotected_plan` defaults to
+`false` and has no effect when `protect_plan` is true.
+
+`standard-cd` first accepted `allow_unprotected_plan` in `v1.4.0`. For a
+Terraform or destroy caller that accepts an unprotected plan, set both
+`protect_plan: false` and `allow_unprotected_plan: true` explicitly. If
+upgrading from an earlier release, update the workflow pin and the inputs
+together. Only the `standard` policy without state backups permits an
+unprotected plan.
 
 ### Existing state and recovery copies
 
@@ -250,6 +256,8 @@ cannot deploy it and requires a fresh run.
 Manual runs and reruns must use current `main`. Ordinary pushes can include
 intermediate migrations and stay eligible when another change arrives.
 
+### CI runners
+
 CI runs formatting and TFLint on a fresh GitHub-hosted runner with only
 `contents: read`, before starting the plan on the caller's runner. Lint can
 use local modules without provider credentials. If a rule needs downloaded
@@ -260,13 +268,21 @@ It also fails for a pull request from another repository. In that case the job
 runs on a GitHub-hosted runner and stops before checkout and before it loads
 1Password secrets. Push the branch to the repository itself to get a plan.
 
+**Actions Runner Controller (ARC).** The hosted fork check first shipped in
+`v1.4.0` and applies only to the `Validate & Plan` job in `standard-ci`.
+Other jobs have their own runner selection.
+Keep workflows for pull requests from forks disabled in the caller's Actions
+settings. Restrict the runner group to trusted private repositories. Where
+supported, also limit the group to approved workflows.
+
 CI plans run in a separate group per PR and root. They use `-lock=false` and
 can see an earlier state during an apply. CD and drift keep backend locking.
 
 ## Credential model (1Password)
 
-Credentials come from **1Password** on cloud runners and from the **runner pod env** on
-ARC cluster runners — there are no per-provider GitHub secrets.
+In this model, credentials come from **1Password** on cloud runners and from
+the **runner pod env** on ARC cluster runners. For plan, apply and drift, both
+runner types can also use [environment secrets](#credential-model-environment-secrets).
 
 - **Cloud runners:** pass an `op_secrets` input (multiline `ENV_NAME=op://vault/item/field`)
   plus a single `OP_SERVICE_ACCOUNT_TOKEN` secret (org-level recommended). The
@@ -386,17 +402,25 @@ terraform {
 
 ## Onboarding a repository
 
+Before using ARC, disable workflows for pull requests from forks in the
+caller's Actions settings. Limit the runner group to trusted private
+repositories and, where supported, to approved workflows. The
+[hosted fork check](#ci-runners) runs only when a workflow calls `standard-ci`.
+
 1. Add the R2 backend block (migrate state with `tofu init -migrate-state` if needed).
 2. Add three thin caller workflows (`ci.yaml`, `cd.yaml`, `drift.yaml`) calling the
-   `standard-*` reusable workflows.
+   `standard-*` reusable workflows. Choose a reviewed revision that includes the
+   hosted fork check, `allow_unprotected_plan` and `TF_ENV` (introduced in `v1.4.0`).
 3. Set `protect_plan: true` in `cd.yaml` and pass a `PLAN_PASSPHRASE` secret
    (see [Protected deployments](#protected-deployments)). An unprotected plan artifact
    can contain sensitive values, so `standard-cd` stops without `protect_plan` unless
    the caller sets `allow_unprotected_plan: true`.
-4. Create GitHub Environments; add a required reviewer to the apply environment for
-   sensitive/on-prem repos.
-5. Set R2 + provider secrets (cloud repos) or ensure the ARC runner secret carries them
-   (cluster repos).
+4. Create GitHub Environments. Where supported, add a required reviewer to the
+   apply environment for sensitive or on-premises repositories.
+5. On hosted or ARC runners, supply R2 and provider values for plan, apply
+   and drift through
+   [environment secrets](#credential-model-environment-secrets) or use the
+   [1Password and runner pod options](#credential-model-1password).
 
 ## Development
 
