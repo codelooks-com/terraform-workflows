@@ -37,6 +37,66 @@
   [ "$(yq -r '.jobs.plan.steps[0].if' .github/workflows/standard-ci.yaml)" = "always() && needs.static.result != 'success'" ]
 }
 
+@test "the CI and CD plan guards stop before checkout or artifact upload" {
+  for workflow in ci cd; do
+    if [ "$workflow" = ci ]; then
+      name="Require a pull request from this repository"
+    else
+      name="Require a protected plan or an explicit choice"
+    fi
+    step=$(yq -o json '.jobs.plan.steps' ".github/workflows/standard-$workflow.yaml" |
+      jq -ce --arg name "$name" '
+        . as $steps | map(.name) |
+        index($name) as $guard |
+        select($guard != null and $guard < index("Checkout") and
+          all($steps[:$guard][]; (.uses // "" | test("^actions/(checkout|upload-artifact)@") | not))) |
+        $steps[$guard] | select(.["continue-on-error"] != true)')
+    [ "$(jq -r '.shell' <<< "$step")" = bash ]
+    run bash -e -o pipefail -c "$(jq -r '.run' <<< "$step")"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::"* ]]
+  done
+}
+
+@test "CI chooses the plan runner and checks the pull request head together" {
+  PLAN=$(yq -o json '.jobs.plan' .github/workflows/standard-ci.yaml) node <<'JS'
+const assert = require('node:assert/strict');
+const plan = JSON.parse(process.env.PLAN);
+const guard = plan.steps.find(s => s.name === 'Require a pull request from this repository');
+const expression = text => new Function('github', 'inputs',
+  'return ' + text.replace('github.event.pull_request.head.repo.full_name',
+    'github.event.pull_request?.head?.repo?.full_name'));
+const runner = expression(plan['runs-on'].slice(3, -2));
+const refuse = expression(guard.if);
+for (const [event_name, pull_request, blocked] of [
+  ['pull_request', {head: {repo: {full_name: 'org/repo'}}}, false],
+  ['pull_request', {head: {repo: {full_name: 'other/repo'}}}, true],
+  ['pull_request', {head: {repo: null}}, true],
+  ['workflow_dispatch', undefined, false],
+  ['push', undefined, false],
+]) {
+  const github = {event_name, event: {pull_request}, repository: 'org/repo'};
+  assert.equal(runner(github, {runner: 'caller'}), blocked ? 'ubuntu-latest' : 'caller');
+  assert.equal(Boolean(refuse(github)), blocked);
+}
+JS
+}
+
+@test "CD requires explicit consent only for an unprotected plan" {
+  file=.github/workflows/standard-cd.yaml
+  yq -o json '.on.workflow_call.inputs' "$file" | jq -e '
+    all(.protect_plan, .allow_unprotected_plan; .type == "boolean" and .default == false)'
+  GUARD=$(yq -r '.jobs.plan.steps[] | select(.name == "Require a protected plan or an explicit choice").if' "$file") node <<'JS'
+const assert = require('node:assert/strict');
+const refuse = new Function('inputs', 'return ' + process.env.GUARD);
+for (const [protect_plan, allow_unprotected_plan, blocked] of [
+  [false, false, true], [false, true, false], [true, false, false], [true, true, false],
+]) {
+  assert.equal(refuse({protect_plan, allow_unprotected_plan}), blocked);
+}
+JS
+}
+
 @test "a manual run or rerun stops on a stale revision before either job loads secrets" {
   file=.github/workflows/standard-cd.yaml
   for job in plan apply; do
