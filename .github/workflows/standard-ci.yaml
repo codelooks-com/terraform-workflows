@@ -266,7 +266,9 @@ jobs:
           # reviewer needs to reconcile against the Plan: line, and say when it is cut.
           # Artifact name is scoped to the root module so matrix callers don't collide.
           slug="$(printf '%s' "${ROOT_MODULE}" | tr -c 'A-Za-z0-9_' '-' | sed 's/^-*//;s/-*$//')"
-          artifact="plan-output-${slug:-root}"
+          # The slug alone is not unique (apps/api and apps-api), so add a hash of the exact path.
+          suffix="$(printf '%s' "${ROOT_MODULE}" | sha256sum | cut -c1-12)"
+          artifact="plan-output-${slug:-root}-${suffix}"
           echo "artifact=${artifact}" >> "$GITHUB_OUTPUT"
 
           count() { grep -cE "^[[:space:]]*# .* ($1)" plan.txt; }

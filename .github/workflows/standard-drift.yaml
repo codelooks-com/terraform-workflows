@@ -210,7 +210,9 @@ jobs:
           # Artifact name scoped to the root module so matrix callers don't collide,
           # matching standard-ci.yaml's plan-output-<root module> naming.
           slug="$(printf '%s' "${ROOT_MODULE}" | tr -c 'A-Za-z0-9_' '-' | sed 's/^-*//;s/-*$//')"
-          echo "artifact=drift-plan-${slug:-root}" >> "$GITHUB_OUTPUT"
+          # The slug alone is not unique (apps/api and apps-api), so add a hash of the exact path.
+          suffix="$(printf '%s' "${ROOT_MODULE}" | sha256sum | cut -c1-12)"
+          echo "artifact=drift-plan-${slug:-root}-${suffix}" >> "$GITHUB_OUTPUT"
       - name: Upload full plan output
         id: upload
         # Runs whenever the plan step produced a file, including when the plan failed.
