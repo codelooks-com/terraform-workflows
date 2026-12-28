@@ -81,7 +81,11 @@ on:
         type: string
         default: ubuntu-latest
       backup_op_secrets:
-        description: Source reader, destination writer and public age recipient references.
+        description: Source reader, destination writer and public age recipient references. Leave empty when the backup environment or runner supplies them.
+        type: string
+        default: ""
+      backup_environment:
+        description: Optional GitHub Environment for the two backup jobs. When set, they read their values from its TF_ENV secret.
         type: string
         default: ""
       confirm_delete_sha:
@@ -185,7 +189,7 @@ jobs:
           STATE_KEY: ${{ inputs.state_key }}
           SOURCE_BUCKET: ${{ inputs.state_bucket }}
           DEST_ENDPOINT: ${{ inputs.backup_endpoint }}
-          HAS_BACKUP: ${{ inputs.backup_op_secrets != '' }}
+          HAS_BACKUP: ${{ inputs.backup_op_secrets != '' || inputs.backup_environment != '' }}
         run: |
           case "$POLICY" in
             standard | vm-maintenance) ;;
@@ -200,9 +204,9 @@ jobs:
             echo "::error::This policy requires an encrypted OpenTofu plan."
             exit 1
           fi
-          if [[ -n "$STATE_KEY" && ( "$HAS_BACKUP" != true || -z "$SOURCE_BUCKET" || "$DEST_ENDPOINT" != https://* ) ]] ||
+          if [[ -n "$STATE_KEY" && ( -z "$SOURCE_BUCKET" || "$DEST_ENDPOINT" != https://* ) ]] ||
               [[ -z "$STATE_KEY" && ( "$HAS_BACKUP" == true || -n "$SOURCE_BUCKET" || -n "$DEST_ENDPOINT" ) ]]; then
-            echo "::error::Supply state_key, state_bucket, backup_endpoint and backup_op_secrets together."
+            echo "::error::Supply state_key, state_bucket and backup_endpoint together, and the other backup inputs only with them."
             exit 1
           fi
       - name: Require a protected plan or an explicit choice
@@ -256,7 +260,7 @@ jobs:
           TF_ENV: ${{ secrets.TF_ENV }}
         # Writing to $GITHUB_ENV is the point of this step. Each line is checked below, so only
         # NAME=value with an allowed name is exported, and each value is masked first.
-        run: | # zizmor: ignore[github-env]
+        run: &export-values | # zizmor: ignore[github-env]
           set -euo pipefail
           if [[ ! "$TF_ENV" =~ [^[:space:]] ]]; then
             echo "No TF_ENV secret passed. Nothing to export."
@@ -457,6 +461,7 @@ jobs:
     if: inputs.state_key != ''
     runs-on: ${{ inputs.backup_runner }}
     timeout-minutes: 15
+    environment: ${{ inputs.backup_environment }}
     permissions:
       contents: read
     steps: &snapshot-steps
@@ -477,6 +482,13 @@ jobs:
           echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz' | sha256sum -c -
           tar -xzf age.tgz age/age
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+      - name: Load backup environment values
+        # Without its own environment this job must not receive the values of another one.
+        if: inputs.backup_environment != ''
+        shell: bash
+        env:
+          TF_ENV: ${{ secrets.TF_ENV }}
+        run: *export-values
       - name: Load 1Password secrets
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -603,6 +615,7 @@ jobs:
     if: always() && inputs.state_key != '' && (needs.apply.result == 'success' || needs.apply.result == 'failure')
     runs-on: ${{ inputs.backup_runner }}
     timeout-minutes: 15
+    environment: ${{ inputs.backup_environment }}
     permissions:
       contents: read
     steps: *snapshot-steps

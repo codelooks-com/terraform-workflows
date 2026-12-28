@@ -55,6 +55,11 @@ export_values() {
 				 then ($names | index("Export extra env") + 1 == index("Load environment values") and
 				       index("Load environment values") + 1 == index("Load 1Password secrets")) and
 				      [.value.steps[] | select(tostring | contains("TF_ENV"))] == [$step]
+				 elif .key == "prepare" or .key == "backup"
+				 then .value.environment == "${{ inputs.backup_environment }}" and
+				      ($names | index("Load backup environment values") + 1 == index("Load 1Password secrets")) and
+				      [.value.steps[] | select(tostring | contains("TF_ENV"))] == [$step + {
+				        name: "Load backup environment values", "if": "inputs.backup_environment != '\'''\''"}]
 				 else (.value.steps | tostring | contains("TF_ENV") | not) end) and
 				(.value | del(.steps) | tostring | contains("TF_ENV") | not))'
 	done

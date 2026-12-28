@@ -174,8 +174,8 @@ unprotected plan.
 
 ### Existing state and recovery copies
 
-Use `state_key`, `state_bucket`, `backup_endpoint`, `backup_runner` and
-`backup_op_secrets` on a protected deployment. The first two must match
+Use `state_key`, `state_bucket`, `backup_endpoint` and `backup_runner` on a
+protected deployment. The first two must match
 the initialized S3 backend in the default workspace. The reader endpoint
 must match the backend endpoint. Empty or missing managed state stops the plan.
 For an intentional first deployment, review the empty state and the target
@@ -184,8 +184,20 @@ soon as the state is populated. Do not use this exception for a lost state.
 
 Select a Linux x64 runner with Python 3, cURL with SigV4 support and TLS
 access to both endpoints. The copy job checks out this workflow revision
-with a read-only token and installs a checksum-verified age binary. Provide
-1Password references for the following environment variables.
+with a read-only token and installs a checksum-verified age binary.
+
+The two backup jobs need the seven variables below. Supply them in one of three ways:
+
+- `backup_environment` names a GitHub Environment. The backup jobs run in it and read
+  its `TF_ENV` secret, in the format of
+  [environment secrets](#credential-model-environment-secrets). Limit the environment
+  to `main`.
+- The backup runner holds them in its own environment.
+- `backup_op_secrets` lists 1Password references. The caller then passes
+  `OP_SERVICE_ACCOUNT_TOKEN`. A name that one of the other two supplies is not fetched.
+
+A backup job without all seven stops and names the missing ones, so nothing is applied
+without a copy of the prior state. The variables are:
 
 - `SOURCE_ACCESS_KEY_ID`, `SOURCE_SECRET_ACCESS_KEY` and `SOURCE_ENDPOINT`
   identify the source store in region `auto`. Prefer a read-only principal.
@@ -342,12 +354,26 @@ jobs:
   ordinary settings in `extra_env`.
 - Bind `standard-ci` and `standard-drift` with `environment`. `standard-cd` reads the
   secret once in `plan_environment` and once in `apply_environment`. It applies a saved
-  plan, so give both the same `TF_VAR_*` values.
+  plan, so give both the same `TF_VAR_*` values. With `backup_environment` it also reads
+  the secret in the two backup jobs. Without it those jobs do not receive `TF_ENV`.
 - The caller passes the secret by name as above. A secret of the environment takes
   precedence over a repository or organization secret of the same name. Without the
   secret the step exports nothing.
 
 `PLAN_PASSPHRASE` can be a secret of the plan and apply environments in the same way.
+
+Use one environment for each kind of job:
+
+| Job                    | Input                                | Deployment branches | Values                                           |
+| ---------------------- | ------------------------------------ | ------------------- | ------------------------------------------------ |
+| Pull request plan      | `environment` of `standard-ci`       | every branch        | read-only state key, read-only provider access   |
+| CD plan and drift      | `plan_environment` and `environment` | `main` only         | read-write state key (both take the state lock)  |
+| Apply                  | `apply_environment`                  | `main` only         | read-write state key, provider access to apply   |
+| State copies around CD | `backup_environment`                 | `main` only         | recovery reader and writer keys, `AGE_RECIPIENT` |
+
+A secret at repository or organization level is available to a workflow on any branch.
+Remove one there once no job reads it. The same holds for values in the environment of
+a runner that branch workflows can select.
 
 `scripts/set-env-secret.sh` fills these secrets with the `gh` and `op` CLIs of the
 signed-in user. It reads a file of `NAME=op://vault/item/field` lines, sends the resolved
