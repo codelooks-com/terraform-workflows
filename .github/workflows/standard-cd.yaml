@@ -308,7 +308,9 @@ jobs:
         env:
           BACKEND_CONFIG: ${{ inputs.backend_config }}
         run: |
-          init_args=()
+          # The committed .terraform.lock.hcl decides the providers. Fail instead of
+          # selecting one it does not list. See "Provider lock file" in the README.
+          init_args=( -lockfile=readonly )
           while IFS= read -r line; do
             line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             [ -z "$line" ] && continue
@@ -551,7 +553,9 @@ jobs:
         env:
           BACKEND_CONFIG: ${{ inputs.backend_config }}
         run: |
-          init_args=()
+          # The committed .terraform.lock.hcl decides the providers. Fail instead of
+          # selecting one it does not list. See "Provider lock file" in the README.
+          init_args=( -lockfile=readonly )
           while IFS= read -r line; do
             line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             [ -z "$line" ] && continue

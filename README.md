@@ -124,6 +124,34 @@ service principals (read-only plan SP, write apply SP) to preserve least privile
 > to `plan_client_id` for symmetry would be a breaking change for every consumer with
 > no privilege benefit — a single-phase workflow has nothing to split.
 
+### Provider lock file
+
+Every `init` in `standard-ci`, `standard-cd` and `standard-drift` runs with
+`-lockfile=readonly`. Commit `.terraform.lock.hcl` next to the root module. The jobs
+install the versions it lists and stop at `Init` with `Provider dependency changes
+detected` when the root needs a provider the file does not list, or the file lists one
+that neither the configuration nor the state uses. A root that uses only built-in
+providers needs no file.
+
+A file that lists the right providers but lacks some of their hashes still passes when
+one hash matches the package. `Init` then prints the warning `Provider lock file not
+updated`. Run `tofu init` locally and commit the result to clear it.
+
+The workflows never write the file, so change it in the pull request that needs it:
+
+- **Upgrade a provider:** run `tofu init -upgrade` and commit the lock file with any
+  constraint change. Renovate does the same. When a provider comes from a mirror that
+  serves no hashes for other platforms, add the runner's with
+  `tofu providers lock -platform=linux_amd64` and that mirror's option.
+- **Add a provider:** run `tofu init` and commit the new entry.
+- **Remove a provider:** first remove its resources and keep both its
+  `required_providers` entry and its lock entry. After that apply, remove both entries in
+  a second pull request. Removing them together with the resources fails, because the
+  state still needs the provider. Keeping only the lock entry fails after the apply.
+
+A caller that already sets `TF_CLI_ARGS_init=-lockfile=readonly` in `extra_env` can keep
+it or drop it. `extra_env` cannot turn the option off, and `-upgrade` there stops `init`.
+
 ### Runs on `main`
 
 `standard-cd` and `standard-drift` run on `main` only. On any other ref the plan,
