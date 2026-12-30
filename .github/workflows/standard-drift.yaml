@@ -212,7 +212,9 @@ jobs:
           # Artifact name scoped to the root module so matrix callers don't collide,
           # matching standard-ci.yaml's plan-output-<root module> naming.
           slug="$(printf '%s' "${ROOT_MODULE}" | tr -c 'A-Za-z0-9_' '-' | sed 's/^-*//;s/-*$//')"
-          echo "artifact=drift-plan-${slug:-root}" >> "$GITHUB_OUTPUT"
+          # The slug alone is not unique (apps/api and apps-api), so add a hash of the exact path.
+          suffix="$(printf '%s' "${ROOT_MODULE}" | sha256sum | cut -c1-12)"
+          echo "artifact=drift-plan-${slug:-root}-${suffix}" >> "$GITHUB_OUTPUT"
       - name: Upload full plan output
         id: upload
         # Runs whenever the plan step produced a file, including when the plan failed.
@@ -249,8 +251,9 @@ jobs:
             const title = root === '.' ? `Terraform state lock stuck: ${repo}` : `Terraform state lock stuck: ${repo} (${root})`;
             let plan = '';
             try { plan = fs.readFileSync('plan.txt', 'utf8'); } catch (e) { plan = ''; }
-            const existing = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: label, per_page: 100 });
-            const open = existing.data.find(i => i.title === title);
+            // Paginated, as for the drift issue below: one issue per root can fill more than one page.
+            const existing = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: label, per_page: 100 });
+            const open = existing.find(i => i.title === title);
             core.setOutput('stale', 'false');
 
             const code = process.env.PLAN_EXIT_CODE;
@@ -345,6 +348,7 @@ jobs:
         if: (success() || failure()) && steps.plan.outputs.exit_code != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          ACTION: ${{ steps.decide.outputs.action }}
           ARTIFACT_NAME: ${{ steps.plan.outputs.artifact }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
           ROOT_MODULE: ${{ inputs.root_module_folder_relative_path }}
@@ -352,7 +356,13 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
-            const action = '${{ steps.decide.outputs.action }}';
+            const action = process.env.ACTION;
+            // This step also runs after a failed one, so the decision can be missing. Without
+            // a known one, leave every issue as it is and fail.
+            if (!['none', 'drift', 'error'].includes(action)) {
+              core.setFailed(`No drift decision (got "${action}"); drift issues left unchanged.`);
+              return;
+            }
             const label = 'terraform-drift';
             // One issue per root module, as for the lock issue above: a repository with several
             // roots (a matrix, or one root per box) must not have one root's clean run close
