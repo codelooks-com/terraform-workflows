@@ -126,5 +126,18 @@ def snapshot():
     return save(f"{key}/{state['serial']}", raw)
 
 
+def missing():
+    """Name the values that no backup source supplied."""
+    names = ["SOURCE_ACCESS_KEY_ID", "SOURCE_SECRET_ACCESS_KEY", "SOURCE_ENDPOINT"]
+    names += ["DEST_ACCESS_KEY_ID", "DEST_SECRET_ACCESS_KEY", "DEST_BUCKET"]
+    return [n for n in names + ["AGE_RECIPIENT"] if not os.environ.get(n)]
+
+
 if __name__ == "__main__":
+    if missing():
+        raise SystemExit(
+            "::error::No value for "
+            + ", ".join(missing())
+            + ". Supply it through backup_environment, the backup runner or backup_op_secrets."
+        )
     print("Encrypted backup:", snapshot())

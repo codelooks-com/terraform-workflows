@@ -212,8 +212,13 @@ HCL
   bash -e -c "$check"
   STATE_KEY=state run bash -e -c "$check"
   [ "$status" -ne 0 ]
+  # A backup source without a state to back up is a mistake.
+  HAS_BACKUP=true run bash -e -c "$check"
+  [ "$status" -ne 0 ]
   export PROTECTED=true STATE_KEY=state HAS_BACKUP=true SOURCE_BUCKET=tfstate DEST_ENDPOINT=https://fixture
   bash -e -c "$check"
+  # The backup runner can hold the values itself. The copy job names any that are missing.
+  HAS_BACKUP=false bash -e -c "$check"
   for missing in STATE_KEY SOURCE_BUCKET DEST_ENDPOINT; do
     run env "$missing=" bash -e -c "$check"
     [ "$status" -ne 0 ]

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -83,3 +84,18 @@ class Snapshot(unittest.TestCase):
         command, stdin = run.call_args.args
         self.assertNotIn("privatevalue", str(command))
         self.assertIn(b"privatevalue", stdin)
+
+    def test_missing_values_are_named(self):
+        script = Path(snapshot.__file__)
+        result = subprocess.run(
+            [sys.executable, "-I", script],
+            env={"PATH": os.environ["PATH"], "SOURCE_ENDPOINT": "privatevalue", "DEST_BUCKET": ""},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("::error::No value for SOURCE_ACCESS_KEY_ID, "))
+        self.assertIn("DEST_BUCKET, AGE_RECIPIENT.", result.stderr)
+        self.assertNotIn("SOURCE_ENDPOINT", result.stderr)
+        self.assertNotIn("privatevalue", result.stderr)
