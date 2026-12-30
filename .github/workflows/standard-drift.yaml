@@ -247,8 +247,9 @@ jobs:
             const title = root === '.' ? `Terraform state lock stuck: ${repo}` : `Terraform state lock stuck: ${repo} (${root})`;
             let plan = '';
             try { plan = fs.readFileSync('plan.txt', 'utf8'); } catch (e) { plan = ''; }
-            const existing = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: label, per_page: 100 });
-            const open = existing.data.find(i => i.title === title);
+            // Paginated, as for the drift issue below: one issue per root can fill more than one page.
+            const existing = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: label, per_page: 100 });
+            const open = existing.find(i => i.title === title);
             core.setOutput('stale', 'false');
 
             const code = process.env.PLAN_EXIT_CODE;
