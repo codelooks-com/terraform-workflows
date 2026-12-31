@@ -328,7 +328,7 @@ the **runner pod env** on ARC cluster runners. For plan, apply and drift, both
 runner types can also use [environment secrets](#credential-model-environment-secrets).
 
 - **Cloud runners:** pass an `op_secrets` input (multiline `ENV_NAME=op://vault/item/field`)
-  plus a single `OP_SERVICE_ACCOUNT_TOKEN` secret (org-level recommended). The
+  plus a single `OP_SERVICE_ACCOUNT_TOKEN` secret. The
   `load-op-secrets` action alone receives the service token. It resolves the references into the
   job environment after CI lint and before init/plan/apply.
 - **Cluster (ARC) runners:** creds arrive via the pod's `envFrom`. `load-op-secrets` leaves
@@ -339,18 +339,18 @@ runner types can also use [environment secrets](#credential-model-environment-se
   runner. A variable set any other way before the step, such as `extra_env`, wins in the
   same way, so do not reuse those names in `op_secrets`.
 
-Example caller `op_secrets` (nextdns):
+Example `op_secrets` for a PR plan with read-only state access and locking disabled.
+Use a dedicated vault containing only the values the job needs.
 
 ```yaml
 op_secrets: |
-  AWS_ACCESS_KEY_ID=op://Talos/cloudflare-r2-tfstate/R2_ACCESS_KEY_ID
-  AWS_SECRET_ACCESS_KEY=op://Talos/cloudflare-r2-tfstate/R2_SECRET_ACCESS_KEY
-  AWS_ENDPOINT_URL_S3=op://Talos/cloudflare-r2-tfstate/R2_S3_ENDPOINT
-  TF_VAR_nextdns_api_key=op://Talos/<nextdns-item>/<field>
+  AWS_ACCESS_KEY_ID=op://example-plan/state/RO_ACCESS_KEY_ID
+  AWS_SECRET_ACCESS_KEY=op://example-plan/state/RO_SECRET_ACCESS_KEY
+  AWS_ENDPOINT_URL_S3=op://example-plan/state/S3_ENDPOINT
 ```
 
-**Prerequisite:** a 1Password service account with read access to the relevant vault(s),
-token stored as the `OP_SERVICE_ACCOUNT_TOKEN` GitHub secret (org-level on codelooks-com).
+Limit the service account to that vault and the token to the caller. The
+NextDNS workflows use environment secrets instead.
 
 ## Credential model (environment secrets)
 
