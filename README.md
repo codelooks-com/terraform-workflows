@@ -347,10 +347,13 @@ op_secrets: |
   AWS_ACCESS_KEY_ID=op://example-plan/state/RO_ACCESS_KEY_ID
   AWS_SECRET_ACCESS_KEY=op://example-plan/state/RO_SECRET_ACCESS_KEY
   AWS_ENDPOINT_URL_S3=op://example-plan/state/S3_ENDPOINT
+  TF_VAR_example_api_key=op://example-plan/provider/API_KEY
 ```
 
-Limit the service account to that vault and the token to the caller. The
-NextDNS workflows use environment secrets instead.
+Replace the example provider variable with the one your module needs. Limit
+the service account to that vault and the token to the caller. Apply needs
+separate write credentials and locking enabled. NextDNS uses environment
+secrets instead.
 
 ## Credential model (environment secrets)
 
